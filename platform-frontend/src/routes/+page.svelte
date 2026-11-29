@@ -4,6 +4,9 @@
   import { onMount } from "svelte";
   import { getToken } from "$api/client";
   import { getStoredScopeHint, landingForScope } from "$utils/authSession";
+  import { Button } from "$components/ui/button";
+  import { Badge } from "$components/ui/badge";
+  import { AppIcon, type AppIconName } from "$components/ui/app-icon";
   import logo from "$lib/assets/logo.png";
 
   onMount(() => {
@@ -33,6 +36,83 @@
       description: "完整的操作审计日志，文件状态实时追踪",
     },
   ];
+
+  interface PreviewNavItem {
+    label: string;
+    icon: AppIconName;
+    active?: boolean;
+  }
+
+  interface PreviewStatItem {
+    label: string;
+    value: string;
+  }
+
+  interface PreviewFileItem {
+    format: string;
+    name: string;
+    meta: string;
+    statusLabel: string;
+    done: boolean;
+  }
+
+  interface PreviewQuickAction {
+    title: string;
+    description: string;
+  }
+
+  // Static workspace preview items mirroring the authenticated dashboard view.
+  const previewNavItems: PreviewNavItem[] = [
+    { label: "概览", icon: "home", active: true },
+    { label: "我的文件", icon: "folder" },
+    { label: "上传文件", icon: "upload" },
+    { label: "我的分享", icon: "share" },
+    { label: "好友", icon: "users" },
+    { label: "消息", icon: "message" },
+    { label: "工单", icon: "ticket" },
+  ];
+
+  const previewStats: PreviewStatItem[] = [
+    { label: "文件总数", value: "24" },
+    { label: "存储用量", value: "186.4 MB" },
+    { label: "未读消息", value: "2" },
+    { label: "待处理工单", value: "1" },
+  ];
+
+  const previewFiles: PreviewFileItem[] = [
+    {
+      format: "PDF",
+      name: "2026年度审计报告.pdf",
+      meta: "4.2 MB · 2026-11-28 · 0x8a3f...c91b",
+      statusLabel: "已完成",
+      done: true,
+    },
+    {
+      format: "DOC",
+      name: "服务合作协议_v2.docx",
+      meta: "1.8 MB · 2026-11-27 · 0x4e10...7b2a",
+      statusLabel: "已完成",
+      done: true,
+    },
+    {
+      format: "PDF",
+      name: "系统架构说明.pdf",
+      meta: "12.6 MB · 2026-11-29 · 正在上链",
+      statusLabel: "处理中",
+      done: false,
+    },
+  ];
+
+  const previewQuickActions: PreviewQuickAction[] = [
+    { title: "上传文件", description: "存证您的文件" },
+    { title: "文件管理", description: "管理存证文件" },
+    { title: "提交工单", description: "反馈问题" },
+  ];
+
+  /** Smoothly scrolls the viewport to an in-page landing section. */
+  function scrollToSection(sectionId: string): void {
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" });
+  }
 </script>
 
 <svelte:head>
@@ -41,73 +121,195 @@
 
 <div class="flex min-h-screen flex-col">
   <!-- 页头 -->
-  <header class="bg-card border-b">
-    <div class="container mx-auto flex h-16 items-center justify-between px-4">
-      <div class="flex items-center gap-2">
+  <header data-callout="header" class="bg-card border-b">
+    <div
+      class="container mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-6"
+    >
+      <div class="flex items-center gap-2.5">
         <img src={logo} alt="Logo" class="h-8 w-8 rounded-lg" />
-        <span class="text-xl font-bold">存证平台</span>
+        <span class="text-lg font-bold tracking-tight">存证平台</span>
       </div>
-      <nav class="flex items-center gap-4">
+      <nav
+        aria-label="页面导航"
+        class="text-muted-foreground hidden items-center gap-7 text-sm font-medium md:flex"
+      >
         <button
-          class="hover:bg-accent rounded-lg px-4 py-2 text-sm font-medium"
-          onclick={() => goto("/login")}
+          type="button"
+          class="hover:text-foreground transition-colors"
+          onclick={() => scrollToSection("overview")}
         >
-          登录
+          产品概览
         </button>
         <button
-          class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-4 py-2 text-sm font-medium"
-          onclick={() => goto("/register")}
+          type="button"
+          class="hover:text-foreground transition-colors"
+          onclick={() => scrollToSection("features")}
         >
-          注册
+          核心功能
         </button>
       </nav>
+      <div class="flex items-center gap-3">
+        <Button variant="ghost" onclick={() => goto("/login")}>登录</Button>
+        <Button onclick={() => goto("/register")}>注册</Button>
+      </div>
     </div>
   </header>
 
   <!-- 主视觉 -->
   <main class="flex-1">
-    <section class="container mx-auto px-4 py-20 text-center">
+    <section class="container mx-auto max-w-6xl px-6 pt-16 pb-14 text-center">
       <h1
-        class="mb-4 text-4xl font-bold tracking-tight sm:text-5xl md:text-6xl"
+        class="mx-auto mb-4 max-w-3xl text-4xl font-bold tracking-tight sm:text-5xl"
       >
-        安全可靠的
-        <span class="text-primary">区块链存证</span>
-        服务
+        安全可靠的区块链存证服务
       </h1>
-      <p class="text-muted-foreground mx-auto mb-8 max-w-2xl text-lg">
+      <p class="text-muted-foreground mx-auto mb-7 max-w-2xl text-lg">
         基于联盟链技术，为您的重要文件提供不可篡改的存证服务。上传即上链，安全永久保存。
       </p>
-      <div class="flex justify-center gap-4">
-        <button
-          class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg px-6 py-3 text-sm font-medium"
-          onclick={() => goto("/register")}
-        >
-          立即开始
-        </button>
-        <button
-          class="hover:bg-accent rounded-lg border px-6 py-3 text-sm font-medium"
-          onclick={() =>
-            document
-              .getElementById("features")
-              ?.scrollIntoView({ behavior: "smooth" })}
+      <div class="flex justify-center gap-3">
+        <Button size="lg" onclick={() => goto("/register")}>立即开始</Button>
+        <Button
+          variant="outline"
+          size="lg"
+          onclick={() => scrollToSection("features")}
         >
           了解更多
-        </button>
+        </Button>
       </div>
+
+      <!-- 工作台预览 -->
+      <section
+        id="overview"
+        data-callout="preview"
+        aria-label="存证平台工作台界面预览"
+        class="bg-card mx-auto mt-11 max-w-[1060px] overflow-hidden rounded-2xl border text-left shadow-lg"
+      >
+        <div
+          class="bg-muted/50 flex h-10 items-center justify-between border-b px-4"
+        >
+          <div class="flex items-center gap-1.5" aria-hidden="true">
+            <span class="bg-border h-2.5 w-2.5 rounded-full"></span>
+            <span class="bg-border h-2.5 w-2.5 rounded-full"></span>
+            <span class="bg-border h-2.5 w-2.5 rounded-full"></span>
+          </div>
+          <span class="text-muted-foreground text-xs font-medium">
+            存证平台 · 数字资产概览
+          </span>
+          <span class="text-muted-foreground text-xs font-medium">
+            FISCO BCOS 已连接
+          </span>
+        </div>
+
+        <div class="bg-background grid md:grid-cols-[200px_minmax(0,1fr)]">
+          <aside class="bg-card hidden flex-col gap-1 border-r p-3 md:flex">
+            {#each previewNavItems as item (item.label)}
+              <div
+                class="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-xs font-medium {item.active
+                  ? 'bg-secondary text-foreground font-semibold'
+                  : 'text-muted-foreground'}"
+              >
+                <AppIcon name={item.icon} class="h-3.5 w-3.5 shrink-0" />
+                <span>{item.label}</span>
+              </div>
+            {/each}
+          </aside>
+
+          <div class="bg-muted/30 space-y-4 p-5 sm:p-6">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <h2 class="text-base font-bold">概览</h2>
+                <p class="text-muted-foreground text-xs">
+                  欢迎回来，这里是您的数字资产中心。
+                </p>
+              </div>
+              <Button size="sm" onclick={() => goto("/register")}>
+                上传文件
+              </Button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {#each previewStats as stat (stat.label)}
+                <div class="bg-card rounded-xl border px-3.5 py-3">
+                  <p class="text-muted-foreground mb-1.5 text-xs">
+                    {stat.label}
+                  </p>
+                  <p class="text-xl font-bold">{stat.value}</p>
+                </div>
+              {/each}
+            </div>
+
+            <div class="grid gap-3.5 lg:grid-cols-[2fr_1fr]">
+              <div class="bg-card rounded-xl border p-4">
+                <div class="mb-3 flex items-center justify-between">
+                  <span class="text-sm font-semibold">最近文件</span>
+                  <span class="text-muted-foreground text-xs">查看全部</span>
+                </div>
+                <div class="divide-y">
+                  {#each previewFiles as file (file.name)}
+                    <div
+                      class="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1"
+                    >
+                      <div class="flex min-w-0 items-center gap-2.5">
+                        <div
+                          class="bg-primary/10 text-primary flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-bold"
+                        >
+                          {file.format}
+                        </div>
+                        <div class="min-w-0">
+                          <p class="truncate text-xs font-medium">
+                            {file.name}
+                          </p>
+                          <p class="text-muted-foreground truncate text-[11px]">
+                            {file.meta}
+                          </p>
+                        </div>
+                      </div>
+                      <Badge
+                        variant="outline"
+                        class={file.done
+                          ? "border-green-200 bg-green-100 text-green-800 dark:border-green-800 dark:bg-green-900/30 dark:text-green-300"
+                          : "border-yellow-200 bg-yellow-100 text-yellow-800 dark:border-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300"}
+                      >
+                        {file.statusLabel}
+                      </Badge>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+
+              <div class="bg-card rounded-xl border p-4">
+                <div class="mb-3">
+                  <span class="text-sm font-semibold">快速操作</span>
+                </div>
+                <div class="space-y-2">
+                  {#each previewQuickActions as action (action.title)}
+                    <div class="rounded-lg border px-3 py-2.5">
+                      <p class="text-xs font-semibold">{action.title}</p>
+                      <p class="text-muted-foreground text-[11px]">
+                        {action.description}
+                      </p>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </section>
 
     <!-- 功能特性 -->
-    <section id="features" class="bg-muted/50 border-t py-20">
-      <div class="container mx-auto px-4">
-        <h2 class="mb-12 text-center text-3xl font-bold">核心功能</h2>
-        <div class="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
-          {#each features as feature, i}
+    <section id="features" class="bg-muted/50 border-t py-16">
+      <div class="container mx-auto max-w-6xl px-6">
+        <h2 class="mb-9 text-center text-3xl font-bold">核心功能</h2>
+        <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          {#each features as feature, i (feature.title)}
             <div
-              class="bg-card rounded-lg border p-6"
+              class="bg-card rounded-xl border p-6"
               in:fly={{ y: 20, duration: 400, delay: i * 100 }}
             >
               <div
-                class="bg-primary/10 text-primary mb-4 flex h-12 w-12 items-center justify-center rounded-lg"
+                class="bg-primary/10 text-primary mb-4 flex h-11 w-11 items-center justify-center rounded-lg"
               >
                 <svg
                   class="h-6 w-6"
@@ -156,9 +358,9 @@
   </main>
 
   <!-- 页脚 -->
-  <footer class="border-t py-8">
+  <footer class="border-t py-7">
     <div
-      class="text-muted-foreground container mx-auto px-4 text-center text-sm"
+      class="text-muted-foreground container mx-auto max-w-6xl px-6 text-center text-sm"
     >
       <p>&copy; {new Date().getFullYear()} 存证平台. All rights reserved.</p>
     </div>
