@@ -13,7 +13,7 @@
 
     <properties>
         <java.version>21</java.version>
-        <springdoc-ui.version>3.2.0</springdoc-ui.version>
+        <springdoc-ui.version>3.2.1</springdoc-ui.version>
         
         <java-jwt.version>4.6.2</java-jwt.version>
         <redisson.version>4.8.0</redisson.version>
