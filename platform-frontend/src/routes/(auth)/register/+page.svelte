@@ -6,6 +6,10 @@
   import * as validation from "$utils/validation";
   import { sendRegisterCode } from "$api/endpoints/auth";
   import { fly } from "svelte/transition";
+  import { Eye, EyeOff } from "@lucide/svelte";
+  import { Button } from "$components/ui/button";
+  import { Input } from "$components/ui/input";
+  import { Label } from "$components/ui/label";
 
   const auth = useAuth();
   const notifications = useNotifications();
@@ -16,6 +20,8 @@
   let nickname = $state("");
   let email = $state("");
   let verifyCode = $state("");
+  let showPassword = $state(false);
+  let showConfirmPassword = $state(false);
   let isSubmitting = $state(false);
   let sendingCode = $state(false);
   let countdown = $state(0);
@@ -26,7 +32,7 @@
     }
   });
 
-  // 倒计时
+  // Countdown timer for resending the email verification code.
   $effect(() => {
     if (countdown > 0) {
       const timer = setTimeout(() => {
@@ -36,8 +42,8 @@
     }
   });
 
+  /** Validates the email address and requests a registration verification code. */
   async function handleSendCode() {
-    // 先校验邮箱
     const emailResult = validation.email(email);
     if (!emailResult.valid) {
       notifications.warning("邮箱格式错误", emailResult.message);
@@ -48,7 +54,7 @@
     try {
       await sendRegisterCode(email);
       notifications.success("验证码已发送", "请查收邮件");
-      countdown = 60; // 开始 60 秒倒计时
+      countdown = 60;
     } catch (err) {
       notifications.error(
         "发送失败",
@@ -59,10 +65,10 @@
     }
   }
 
+  /** Validates form fields, registers the user account, and routes to the workspace. */
   async function handleSubmit(e: Event) {
     e.preventDefault();
 
-    // 校验
     const usernameResult = validation.username(username);
     if (!usernameResult.valid) {
       notifications.warning("用户名格式错误", usernameResult.message);
@@ -119,163 +125,201 @@
   <title>注册 - 存证平台</title>
 </svelte:head>
 
-<div
-  class="bg-card rounded-lg border p-8 shadow-sm"
-  in:fly={{ y: 20, duration: 400, delay: 100 }}
->
-  <div class="mb-6 text-center">
-    <div
-      class="bg-primary text-primary-foreground mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-lg"
-    >
-      <svg
-        class="h-6 w-6"
-        fill="none"
-        stroke="currentColor"
-        viewBox="0 0 24 24"
-      >
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="2"
-          d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"
-        />
-      </svg>
-    </div>
-    <h1 class="text-2xl font-bold">创建账户</h1>
-    <p class="text-muted-foreground text-sm">注册成为存证平台用户</p>
-  </div>
+<div class="text-muted-foreground flex min-h-6 justify-end text-[13px]">
+  <span>已有账户？</span>
+  <a
+    href="/login"
+    class="text-foreground ml-1.5 font-semibold hover:underline"
+  >
+    立即登录
+  </a>
+</div>
 
-  <form onsubmit={handleSubmit} class="space-y-4">
+<div class="flex flex-1 items-center justify-center py-6">
+  <div
+    class="w-full max-w-[440px]"
+    in:fly={{ y: 16, duration: 300 }}
+    data-callout="register-form"
+  >
     <div>
-      <label for="username" class="mb-2 block text-sm font-medium">
-        用户名 <span class="text-destructive">*</span>
-      </label>
-      <input
-        type="text"
-        id="username"
-        bind:value={username}
-        class="bg-background focus:border-primary focus:ring-primary w-full rounded-lg border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
-        placeholder="4-20位字母、数字或下划线"
-        disabled={isSubmitting}
-      />
+      <h1 class="text-2xl font-bold tracking-tight sm:text-[26px]">创建账户</h1>
+      <p class="text-muted-foreground mt-1.5 text-sm">
+        完成邮箱验证即可开启您的存证工作空间
+      </p>
     </div>
 
-    <div>
-      <label for="email" class="mb-2 block text-sm font-medium">
-        邮箱 <span class="text-destructive">*</span>
-      </label>
-      <input
-        type="email"
-        id="email"
-        bind:value={email}
-        class="bg-background focus:border-primary focus:ring-primary w-full rounded-lg border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
-        placeholder="用于接收验证码"
-        disabled={isSubmitting}
-        required
-      />
-    </div>
+    <form onsubmit={handleSubmit} class="mt-6 space-y-4">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="space-y-1.5">
+          <Label for="username">
+            用户名 <span class="text-destructive">*</span>
+          </Label>
+          <Input
+            id="username"
+            type="text"
+            bind:value={username}
+            placeholder="4-20位字母、数字或下划线"
+            autocomplete="username"
+            class="h-10"
+            disabled={isSubmitting}
+          />
+        </div>
 
-    <div>
-      <label for="verifyCode" class="mb-2 block text-sm font-medium">
-        验证码 <span class="text-destructive">*</span>
-      </label>
-      <div class="flex gap-2">
-        <input
-          type="text"
-          id="verifyCode"
-          bind:value={verifyCode}
-          class="bg-background focus:border-primary focus:ring-primary flex-1 rounded-lg border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
-          placeholder="输入邮箱验证码"
+        <div class="space-y-1.5">
+          <Label for="nickname">
+            昵称 <span class="text-muted-foreground text-xs font-normal"
+              >（选填）</span
+            >
+          </Label>
+          <Input
+            id="nickname"
+            type="text"
+            bind:value={nickname}
+            placeholder="用于页面展示"
+            autocomplete="nickname"
+            class="h-10"
+            disabled={isSubmitting}
+          />
+        </div>
+      </div>
+
+      <div class="space-y-1.5">
+        <Label for="email">
+          邮箱 <span class="text-destructive">*</span>
+        </Label>
+        <Input
+          id="email"
+          type="email"
+          bind:value={email}
+          placeholder="用于接收验证码"
+          autocomplete="email"
+          class="h-10"
           disabled={isSubmitting}
           required
         />
-        <button
-          type="button"
-          onclick={handleSendCode}
-          class="bg-background hover:bg-accent rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50"
-          disabled={sendingCode || countdown > 0 || !email}
-        >
-          {#if sendingCode}
-            发送中...
-          {:else if countdown > 0}
-            {countdown}秒后重试
-          {:else}
-            发送验证码
-          {/if}
-        </button>
       </div>
-    </div>
 
-    <div>
-      <label for="nickname" class="mb-2 block text-sm font-medium">昵称</label>
-      <input
-        type="text"
-        id="nickname"
-        bind:value={nickname}
-        class="bg-background focus:border-primary focus:ring-primary w-full rounded-lg border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
-        placeholder="可选，用于显示"
-        disabled={isSubmitting}
-      />
-    </div>
+      <div class="space-y-1.5">
+        <Label for="verifyCode">
+          验证码 <span class="text-destructive">*</span>
+        </Label>
+        <div class="flex gap-2">
+          <Input
+            id="verifyCode"
+            type="text"
+            bind:value={verifyCode}
+            placeholder="输入邮箱验证码"
+            autocomplete="one-time-code"
+            class="h-10 flex-1"
+            disabled={isSubmitting}
+            required
+          />
+          <Button
+            type="button"
+            variant="outline"
+            class="h-10 shrink-0 px-4"
+            onclick={handleSendCode}
+            disabled={sendingCode || countdown > 0 || !email}
+          >
+            {#if sendingCode}
+              发送中...
+            {:else if countdown > 0}
+              {countdown}秒后重试
+            {:else}
+              发送验证码
+            {/if}
+          </Button>
+        </div>
+      </div>
 
-    <div>
-      <label for="password" class="mb-2 block text-sm font-medium">
-        密码 <span class="text-destructive">*</span>
-      </label>
-      <input
-        type="password"
-        id="password"
-        bind:value={password}
-        class="bg-background focus:border-primary focus:ring-primary w-full rounded-lg border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
-        placeholder="至少8位，包含字母和数字"
-        disabled={isSubmitting}
-      />
-    </div>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="space-y-1.5">
+          <Label for="password">
+            密码 <span class="text-destructive">*</span>
+          </Label>
+          <div class="relative">
+            <Input
+              id="password"
+              type={showPassword ? "text" : "password"}
+              bind:value={password}
+              placeholder="设置密码"
+              autocomplete="new-password"
+              class="h-10 pr-9"
+              disabled={isSubmitting}
+            />
+            <button
+              type="button"
+              onclick={() => (showPassword = !showPassword)}
+              aria-label={showPassword ? "隐藏密码" : "显示密码"}
+              class="text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 transition-colors"
+              tabindex={-1}
+            >
+              {#if showPassword}
+                <EyeOff class="h-4 w-4" />
+              {:else}
+                <Eye class="h-4 w-4" />
+              {/if}
+            </button>
+          </div>
+        </div>
 
-    <div>
-      <label for="confirmPwd" class="mb-2 block text-sm font-medium">
-        确认密码 <span class="text-destructive">*</span>
-      </label>
-      <input
-        type="password"
-        id="confirmPwd"
-        bind:value={confirmPwd}
-        class="bg-background focus:border-primary focus:ring-primary w-full rounded-lg border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
-        placeholder="再次输入密码"
-        disabled={isSubmitting}
-      />
-    </div>
+        <div class="space-y-1.5">
+          <Label for="confirmPwd">
+            确认密码 <span class="text-destructive">*</span>
+          </Label>
+          <div class="relative">
+            <Input
+              id="confirmPwd"
+              type={showConfirmPassword ? "text" : "password"}
+              bind:value={confirmPwd}
+              placeholder="再次输入密码"
+              autocomplete="new-password"
+              class="h-10 pr-9"
+              disabled={isSubmitting}
+            />
+            <button
+              type="button"
+              onclick={() => (showConfirmPassword = !showConfirmPassword)}
+              aria-label={showConfirmPassword ? "隐藏确认密码" : "显示确认密码"}
+              class="text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 transition-colors"
+              tabindex={-1}
+            >
+              {#if showConfirmPassword}
+                <EyeOff class="h-4 w-4" />
+              {:else}
+                <Eye class="h-4 w-4" />
+              {/if}
+            </button>
+          </div>
+        </div>
+      </div>
 
-    <button
-      type="submit"
-      class="bg-primary text-primary-foreground hover:bg-primary/90 flex w-full items-center justify-center rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50"
-      disabled={isSubmitting}
-    >
-      {#if isSubmitting}
-        <svg class="mr-2 h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-          <circle
-            class="opacity-25"
-            cx="12"
-            cy="12"
-            r="10"
-            stroke="currentColor"
-            stroke-width="4"
-          ></circle>
-          <path
-            class="opacity-75"
-            fill="currentColor"
-            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-          ></path>
-        </svg>
-        注册中...
-      {:else}
-        注册
-      {/if}
-    </button>
-  </form>
+      <p class="text-muted-foreground -mt-1 text-xs">
+        至少 8 位，需包含字母和数字
+      </p>
 
-  <div class="mt-6 text-center text-sm">
-    <span class="text-muted-foreground">已有账户？</span>
-    <a href="/login" class="text-primary hover:underline">立即登录</a>
+      <Button type="submit" class="h-10 w-full" disabled={isSubmitting}>
+        {#if isSubmitting}
+          <svg class="mr-2 h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
+            <circle
+              class="opacity-25"
+              cx="12"
+              cy="12"
+              r="10"
+              stroke="currentColor"
+              stroke-width="4"
+            ></circle>
+            <path
+              class="opacity-75"
+              fill="currentColor"
+              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+            ></path>
+          </svg>
+          注册中...
+        {:else}
+          创建账户
+        {/if}
+      </Button>
+    </form>
   </div>
 </div>

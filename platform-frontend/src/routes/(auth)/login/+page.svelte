@@ -8,7 +8,7 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import type { AuthScope } from "$api/types";
-  import * as Card from "$components/ui/card";
+  import { Eye, EyeOff } from "@lucide/svelte";
   import { Button } from "$components/ui/button";
   import { Input } from "$components/ui/input";
   import { Label } from "$components/ui/label";
@@ -25,6 +25,7 @@
   let username = $state("");
   let password = $state("");
   let rememberMe = $state(wasRememberMeSelected());
+  let showPassword = $state(false);
   let isSubmitting = $state(false);
 
   $effect(() => {
@@ -64,129 +65,155 @@
   <title>登录 - 存证平台</title>
 </svelte:head>
 
-<div in:fly={{ y: 20, duration: 400, delay: 100 }}>
-  <Card.Root class="w-full shadow-lg">
-    <Card.Header class="space-y-1 text-center">
-      <div
-        class="bg-primary text-primary-foreground mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-lg"
+<div class="text-muted-foreground flex min-h-6 justify-end text-[13px]">
+  {#if loginMode === "tenant"}
+    <span>还没有账户？</span>
+    <a
+      href="/register"
+      class="text-foreground ml-1.5 font-semibold hover:underline"
+    >
+      立即注册
+    </a>
+  {/if}
+</div>
+
+<div class="flex flex-1 items-center justify-center py-8">
+  <div
+    class="w-full max-w-[380px]"
+    in:fly={{ y: 16, duration: 300 }}
+    data-callout="login-form"
+  >
+    <div>
+      <h1 class="text-2xl font-bold tracking-tight sm:text-[26px]">登录账户</h1>
+      <p class="text-muted-foreground mt-1.5 text-sm">
+        请选择登录入口并输入您的账户凭据
+      </p>
+    </div>
+
+    <form onsubmit={handleSubmit} class="mt-6 space-y-4">
+      <fieldset
+        disabled={isSubmitting}
+        class="bg-muted grid grid-cols-2 gap-1 rounded-[10px] p-1"
+        data-callout="mode-switch"
       >
-        <svg
-          class="h-6 w-6"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
+        <legend class="sr-only">登录入口</legend>
+        <label
+          class="flex h-9 cursor-pointer items-center justify-center rounded-[7px] text-[13.5px] transition-all {loginMode ===
+          'tenant'
+            ? 'bg-background text-foreground font-semibold shadow-2xs'
+            : 'text-muted-foreground hover:text-foreground font-medium'}"
         >
-          <path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="2"
-            d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+          <input
+            type="radio"
+            name="login-mode"
+            value="tenant"
+            bind:group={loginMode}
+            class="sr-only"
           />
-        </svg>
+          租户工作台
+        </label>
+        <label
+          class="flex h-9 cursor-pointer items-center justify-center rounded-[7px] text-[13.5px] transition-all {loginMode ===
+          'platform'
+            ? 'bg-background text-foreground font-semibold shadow-2xs'
+            : 'text-muted-foreground hover:text-foreground font-medium'}"
+        >
+          <input
+            type="radio"
+            name="login-mode"
+            value="platform"
+            bind:group={loginMode}
+            class="sr-only"
+          />
+          平台管理
+        </label>
+      </fieldset>
+
+      <div class="space-y-1.5">
+        <Label for="username">用户名</Label>
+        <Input
+          id="username"
+          type="text"
+          bind:value={username}
+          placeholder="请输入用户名"
+          autocomplete="username"
+          class="h-10"
+          disabled={isSubmitting}
+          required
+        />
       </div>
-      <Card.Title class="text-2xl font-bold">欢迎回来</Card.Title>
-      <Card.Description>登录您的存证平台账户</Card.Description>
-    </Card.Header>
-    <Card.Content>
-      <form onsubmit={handleSubmit} class="space-y-4">
-        <fieldset class="grid grid-cols-2 gap-2" disabled={isSubmitting}>
-          <legend class="sr-only">登录入口</legend>
-          <label
-            class="border-input flex cursor-pointer items-center gap-2 rounded-md border p-3 text-sm"
-            ><input
-              type="radio"
-              name="login-mode"
-              value="tenant"
-              bind:group={loginMode}
-            />租户工作台</label
-          >
-          <label
-            class="border-input flex cursor-pointer items-center gap-2 rounded-md border p-3 text-sm"
-            ><input
-              type="radio"
-              name="login-mode"
-              value="platform"
-              bind:group={loginMode}
-            />平台管理</label
-          >
-        </fieldset>
-        <div class="space-y-2">
-          <Label for="username">用户名</Label>
-          <Input
-            id="username"
-            type="text"
-            bind:value={username}
-            placeholder="请输入用户名"
-            disabled={isSubmitting}
-            required
-          />
-        </div>
 
-        <div class="space-y-2">
-          <Label for="password">密码</Label>
-          <Input
-            id="password"
-            type="password"
-            bind:value={password}
-            placeholder="请输入密码"
-            disabled={isSubmitting}
-            required
-          />
-        </div>
-
+      <div class="space-y-1.5">
         <div class="flex items-center justify-between">
-          <div class="flex items-center space-x-2">
-            <Checkbox
-              id="remember"
-              bind:checked={rememberMe}
-              disabled={isSubmitting}
-            />
-            <Label for="remember" class="cursor-pointer text-sm font-normal"
-              >记住我</Label
-            >
-          </div>
+          <Label for="password">密码</Label>
           <a
             href="/reset-password"
-            class="text-primary text-sm hover:underline"
+            class="text-muted-foreground hover:text-foreground text-[13px] transition-colors hover:underline"
           >
             忘记密码？
           </a>
         </div>
-
-        <Button type="submit" class="w-full" disabled={isSubmitting}>
-          {#if isSubmitting}
-            <svg class="mr-2 h-4 w-4 animate-spin" viewBox="0 0 24 24">
-              <circle
-                class="opacity-25"
-                cx="12"
-                cy="12"
-                r="10"
-                stroke="currentColor"
-                stroke-width="4"
-                fill="none"
-              ></circle>
-              <path
-                class="opacity-75"
-                fill="currentColor"
-                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-              ></path>
-            </svg>
-            登录中...
-          {:else}
-            登录
-          {/if}
-        </Button>
-      </form>
-    </Card.Content>
-    {#if loginMode === "tenant"}
-      <Card.Footer class="justify-center border-t p-4">
-        <div class="text-muted-foreground text-sm">
-          还没有账户？
-          <a href="/register" class="text-primary font-medium hover:underline"
-            >立即注册</a
+        <div class="relative">
+          <Input
+            id="password"
+            type={showPassword ? "text" : "password"}
+            bind:value={password}
+            placeholder="请输入密码"
+            autocomplete="current-password"
+            class="h-10 pr-10"
+            disabled={isSubmitting}
+            required
+          />
+          <button
+            type="button"
+            onclick={() => (showPassword = !showPassword)}
+            aria-label={showPassword ? "隐藏密码" : "显示密码"}
+            class="text-muted-foreground hover:text-foreground absolute top-1/2 right-3 -translate-y-1/2 transition-colors"
+            tabindex={-1}
           >
+            {#if showPassword}
+              <EyeOff class="h-4 w-4" />
+            {:else}
+              <Eye class="h-4 w-4" />
+            {/if}
+          </button>
         </div>
-      </Card.Footer>
-    {/if}
-  </Card.Root>
+      </div>
+
+      <div class="flex items-center gap-2 pt-0.5">
+        <Checkbox
+          id="remember"
+          bind:checked={rememberMe}
+          disabled={isSubmitting}
+        />
+        <Label for="remember" class="cursor-pointer text-sm font-normal">
+          记住我
+        </Label>
+      </div>
+
+      <Button type="submit" class="h-10 w-full" disabled={isSubmitting}>
+        {#if isSubmitting}
+          <svg class="mr-2 h-4 w-4 animate-spin" viewBox="0 0 24 24">
+            <circle
+              class="opacity-25"
+              cx="12"
+              cy="12"
+              r="10"
+              stroke="currentColor"
+              stroke-width="4"
+              fill="none"
+            ></circle>
+            <path
+              class="opacity-75"
+              fill="currentColor"
+              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+            ></path>
+          </svg>
+          登录中...
+        {:else}
+          登录
+        {/if}
+      </Button>
+    </form>
+  </div>
 </div>
