@@ -1,0 +1,52 @@
+name: OpenCodeReview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ocr-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  code-review:
+    name: OpenCodeReview
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'flyingcoding' &&
+      github.actor == 'flyingcoding' &&
+      !github.event.pull_request.draft
+    steps:
+      - name: Check OCR API token
+        id: check_token
+        env:
+          OCR_LLM_AUTH_TOKEN: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+        run: |
+          if [ -z "$OCR_LLM_AUTH_TOKEN" ]; then
+            echo "::notice::OCR_LLM_AUTH_TOKEN is not configured in Actions secrets; skipping OpenCodeReview."
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run OpenCodeReview
+        if: steps.check_token.outputs.has_token == 'true'
+        uses: alibaba/open-code-review@9791d18ca4efa33e750492351ca764d655128d81 # v1.14.6
+        with:
+          ocr_version: '1.14.6'
+          llm_url: 'https://ollama.com/v1/chat/completions'
+          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          llm_model: 'deepseek-v4.1-flash'
+          llm_protocol: 'openai'
+          llm_use_anthropic: 'false'
+          llm_extra_body: '{}'
+          language: 'Chinese'
+          review_concurrency: '4'
+          sticky_summary: 'true'
+          incremental: 'true'
+          route_severity_below: 'low'

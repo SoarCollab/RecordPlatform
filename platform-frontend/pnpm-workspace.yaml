@@ -6,6 +6,7 @@ overrides:
   brace-expansion@>=2.0.0 <3: 5.0.12
   brace-expansion@>=4.0.0 <6: 5.0.12
   cookie@0.6.0: 0.7.0
+  cross-spawn@>=7.0.0 <7.1.0: 7.1.0
   esbuild@0.21.5: 0.25.0
   esbuild@>=0.27.3 <0.28.1: 0.28.1
   fast-uri: 3.1.9
