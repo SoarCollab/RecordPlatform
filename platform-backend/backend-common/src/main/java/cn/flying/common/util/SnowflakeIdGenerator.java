@@ -12,6 +12,7 @@ import java.net.SocketException;
 import java.util.Enumeration;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.UnaryOperator;
 
 /**
  * 雪花算法ID生成器（自动注入数据中心/节点ID）
@@ -195,13 +196,17 @@ public class SnowflakeIdGenerator implements InitializingBean {
         }
     }
 
-    private int resolveDataCenterId() {
+    int resolveDataCenterId() {
+        return resolveDataCenterId(System::getenv);
+    }
+
+    int resolveDataCenterId(UnaryOperator<String> envLookup) {
         // Priority 1: explicit non-negative env var (accept both underscore variants)
         String envName = "SNOWFLAKE_DATA_CENTER_ID";
-        String dcIdEnv = System.getenv(envName);
+        String dcIdEnv = envLookup.apply(envName);
         if (dcIdEnv == null || dcIdEnv.isBlank()) {
             envName = "SNOWFLAKE_DATACENTER_ID";
-            dcIdEnv = System.getenv(envName);
+            dcIdEnv = envLookup.apply(envName);
         }
         int parsed = parseNonNegativeEnvId(dcIdEnv, MAX_DATA_CENTER_ID, envName);
         if (parsed >= 0) {
@@ -240,10 +245,14 @@ public class SnowflakeIdGenerator implements InitializingBean {
         throw new SocketException("No non-loopback IPv4 address found");
     }
 
-    private int resolveWorkerId() {
+    int resolveWorkerId() {
+        return resolveWorkerId(System::getenv);
+    }
+
+    int resolveWorkerId(UnaryOperator<String> envLookup) {
         // Priority 1: explicit non-negative env var; negative sentinel triggers IP + PID auto-resolution
         int parsed = parseNonNegativeEnvId(
-                System.getenv("SNOWFLAKE_WORKER_ID"),
+                envLookup.apply("SNOWFLAKE_WORKER_ID"),
                 MAX_WORKER_ID,
                 "SNOWFLAKE_WORKER_ID"
         );
