@@ -1,0 +1,17 @@
+{{- if and .Values.fisco.enabled .Values.fisco.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "record-platform.fullname" . }}-fisco-nonce
+  labels:
+    {{- include "record-platform.componentLabels" (dict "root" . "component" "fisco") | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.fisco.persistence.storageClassName }}
+  storageClassName: {{ .Values.fisco.persistence.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.fisco.persistence.size | quote }}
+{{- end }}

@@ -31,7 +31,6 @@ import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
-import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.regions.Region;
@@ -364,7 +363,7 @@ class DirectUploadPromotionMinioIT {
                     .contains(ALLOWED_BROWSER_ORIGIN);
             assertThat(headerContainsToken(preflight, "Access-Control-Allow-Methods", "PUT"))
                     .isTrue();
-            assertThat(headerContainsToken(preflight, "Access-Control-Allow-Headers", "Content-Type"))
+            assertThat(headerAllowsToken(preflight, "Access-Control-Allow-Headers", "Content-Type"))
                     .isTrue();
 
             HttpResponse<Void> rejectedPreflight = httpClient.send(
@@ -1173,7 +1172,6 @@ class DirectUploadPromotionMinioIT {
                         .pathStyleAccessEnabled(true)
                         .build())
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
-                .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
                 .httpClientBuilder(ApacheHttpClient.builder()
                         .expectContinueEnabled(false))
                 .build();
@@ -1207,6 +1205,20 @@ class DirectUploadPromotionMinioIT {
                 .flatMap(value -> List.of(value.split(",")).stream())
                 .map(String::trim)
                 .anyMatch(expectedToken::equalsIgnoreCase);
+    }
+
+    /**
+     * Match either exact requested token or wildcard "*" (returned by RustFS preflight headers).
+     */
+    private static boolean headerAllowsToken(
+            HttpResponse<?> response,
+            String headerName,
+            String expectedToken
+    ) {
+        return response.headers().allValues(headerName).stream()
+                .flatMap(value -> List.of(value.split(",")).stream())
+                .map(String::trim)
+                .anyMatch(token -> "*".equals(token) || expectedToken.equalsIgnoreCase(token));
     }
 
     /**

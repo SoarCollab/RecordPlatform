@@ -16,6 +16,10 @@ spec:
         {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "web-verifier") | nindent 8 }}
     spec:
       serviceAccountName: {{ include "record-platform.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       terminationGracePeriodSeconds: {{ .Values.webVerifier.terminationGracePeriodSeconds }}
@@ -29,6 +33,9 @@ spec:
             - name: http
               containerPort: {{ .Values.webVerifier.service.port }}
               protocol: TCP
+          env:
+            - name: VERIFIER_PORT
+              value: {{ .Values.webVerifier.service.port | quote }}
           startupProbe:
             httpGet:
               path: /actuator/health
@@ -54,5 +61,6 @@ spec:
             {{- toYaml .Values.webVerifier.resources | nindent 12 }}
       volumes:
         - name: verifier-tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.webVerifier.tmpSizeLimit }}
 {{- end }}

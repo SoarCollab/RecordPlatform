@@ -6,7 +6,9 @@ metadata:
   labels:
     {{- include "record-platform.componentLabels" (dict "root" . "component" "frontend") | nindent 4 }}
 spec:
+  {{- if not .Values.frontend.hpa.enabled }}
   replicas: {{ .Values.frontend.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "frontend") | nindent 6 }}
@@ -16,9 +18,20 @@ spec:
         {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "frontend") | nindent 8 }}
     spec:
       serviceAccountName: {{ include "record-platform.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       terminationGracePeriodSeconds: {{ .Values.frontend.terminationGracePeriodSeconds }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "frontend") | nindent 14 }}
       containers:
         - name: frontend
           image: {{ include "record-platform.image" (dict "root" . "image" .Values.frontend.image) }}
@@ -27,7 +40,7 @@ spec:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           ports:
             - name: http
-              containerPort: {{ .Values.frontend.service.port }}
+              containerPort: 8080
               protocol: TCP
           livenessProbe:
             httpGet:

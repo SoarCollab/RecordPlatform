@@ -4,6 +4,8 @@ import cn.flying.fisco_bcos.config.BsnBesuConfig;
 import cn.flying.fisco_bcos.config.BsnBesuNonceStoreConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.web3j.crypto.Credentials;
@@ -194,6 +196,51 @@ class BsnBesuRedisNonceStateStoreTest {
 
         assertThat(fileStore).isInstanceOf(BsnBesuFileNonceStateStore.class);
         assertThat(redisStore).isInstanceOf(BsnBesuRedisNonceStateStore.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUseClusterHashTagsRetryAcquireAndWrapRedisErrorsAsIoException() throws Exception {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        BsnBesuConfig config = newConfig(CHAIN_ID);
+        config.getNonce().setLeaseAcquireTimeoutSeconds(2L);
+
+        ArgumentCaptor<List<String>> keysCaptor = ArgumentCaptor.forClass(List.class);
+        when(redisTemplate.execute(any(RedisScript.class), keysCaptor.capture(), any(Object[].class)))
+                .thenReturn(-1L)
+                .thenReturn(9L)
+                .thenReturn(List.of())
+                .thenThrow(new QueryTimeoutException("redis timeout"))
+                .thenThrow(new QueryTimeoutException("redis timeout"))
+                .thenReturn(1L);
+
+        BsnBesuRedisNonceStateStore store = new BsnBesuRedisNonceStateStore(config, CREDENTIALS, redisTemplate);
+        store.initialize();
+        try {
+            assertThat(store.getFencingToken()).isEqualTo(9L);
+            String expectedHashTag = "{" + CHAIN_ID + ":" + CREDENTIALS.getAddress().substring(2).toLowerCase() + "}";
+            assertThat(keysCaptor.getAllValues().get(0))
+                    .allSatisfy(key -> assertThat(key).contains(expectedHashTag));
+
+            assertThatThrownBy(() -> store.load(CREDENTIALS.getAddress()))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("Failed to load");
+
+            assertThatThrownBy(() -> store.save(
+                    CREDENTIALS.getAddress(),
+                    new BsnBesuNonceStateStore.PersistedState(
+                            BigInteger.ONE,
+                            BigInteger.ZERO,
+                            BsnBesuNonceStateStore.Outcome.BROADCASTING,
+                            Hash.sha3("0x01"),
+                            null
+                    )
+            ))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("Failed to save");
+        } finally {
+            store.close();
+        }
     }
 
     private static BsnBesuConfig newConfig(long chainId) {

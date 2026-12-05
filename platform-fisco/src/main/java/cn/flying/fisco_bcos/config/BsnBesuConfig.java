@@ -112,5 +112,10 @@ public class BsnBesuConfig {
          * Redis writer 租约续期间隔秒数 (必须小于 leaseTtlSeconds)
          */
         private long leaseRenewIntervalSeconds = 10L;
+
+        /**
+         * 启动获取 Redis writer 租约的最大等待秒数 (默认 0 为立即失败；K8s 滚动更新建议配置 >0)
+         */
+        private long leaseAcquireTimeoutSeconds = 0L;
     }
 }

@@ -6,7 +6,9 @@ metadata:
   labels:
     {{- include "record-platform.componentLabels" (dict "root" . "component" "storage") | nindent 4 }}
 spec:
+  {{- if not .Values.storage.hpa.enabled }}
   replicas: {{ .Values.storage.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "storage") | nindent 6 }}
@@ -16,9 +18,20 @@ spec:
         {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "storage") | nindent 8 }}
     spec:
       serviceAccountName: {{ include "record-platform.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       terminationGracePeriodSeconds: {{ .Values.storage.terminationGracePeriodSeconds }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "storage") | nindent 14 }}
       containers:
         - name: storage
           image: {{ include "record-platform.image" (dict "root" . "image" .Values.storage.image) }}

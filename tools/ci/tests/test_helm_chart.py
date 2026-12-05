@@ -21,6 +21,7 @@ class HelmChartContractTest(unittest.TestCase):
             "templates/serviceaccount.yaml",
             "templates/configmap.yaml",
             "templates/external-secret.yaml",
+            "templates/pvc-fisco.yaml",
             "templates/deployment-backend.yaml",
             "templates/deployment-storage.yaml",
             "templates/deployment-fisco.yaml",
@@ -51,7 +52,7 @@ class HelmChartContractTest(unittest.TestCase):
         self.assertIn("enabled: true", prod_values)
         self.assertIn("nonceStoreType: redis", prod_values)
 
-    def test_deployments_define_probes_and_graceful_shutdown(self) -> None:
+    def test_deployments_define_probes_and_required_prod_runtime_env(self) -> None:
         for deployment_name in (
             "deployment-backend.yaml",
             "deployment-storage.yaml",
@@ -63,6 +64,14 @@ class HelmChartContractTest(unittest.TestCase):
                 self.assertIn("livenessProbe:", content)
                 self.assertIn("readinessProbe:", content)
                 self.assertIn("terminationGracePeriodSeconds:", content)
+
+        backend = (TEMPLATES_DIR / "deployment-backend.yaml").read_text(encoding="utf-8")
+        configmap = (TEMPLATES_DIR / "configmap.yaml").read_text(encoding="utf-8")
+        ext_secret = (TEMPLATES_DIR / "external-secret.yaml").read_text(encoding="utf-8")
+        self.assertIn("SSL_ENABLED", backend)
+        self.assertIn("SNOWFLAKE_WORKER_ID", backend)
+        self.assertIn("LOG_PATH", configmap)
+        self.assertIn("S3_ACCESS_KEY", ext_secret)
 
     def test_test_workflow_validates_helm_chart(self) -> None:
         workflow = (PROJECT_ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8")

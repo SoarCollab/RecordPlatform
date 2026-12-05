@@ -7,6 +7,7 @@ metadata:
 data:
   SPRING_PROFILES_ACTIVE: {{ .Values.global.springProfilesActive | quote }}
   TZ: {{ .Values.global.timezone | quote }}
+  LOG_PATH: {{ .Values.config.logPath | quote }}
   NACOS_HOST: {{ .Values.config.nacosHost | quote }}
   NACOS_PORT: {{ .Values.config.nacosPort | quote }}
   REDIS_HOST: {{ .Values.config.redisHost | quote }}
@@ -14,11 +15,14 @@ data:
   RABBITMQ_HOST: {{ .Values.config.rabbitmqHost | quote }}
   RABBITMQ_PORT: {{ .Values.config.rabbitmqPort | quote }}
   RABBITMQ_QUORUM_QUEUES_ENABLED: {{ .Values.config.rabbitmqQuorumQueuesEnabled | quote }}
+  S3_ENDPOINT: {{ .Values.config.s3Endpoint | quote }}
+  S3_BUCKET_NAME: {{ .Values.config.s3BucketName | quote }}
   BLOCKCHAIN_ACTIVE: {{ .Values.config.blockchainActive | quote }}
   BSN_BESU_NONCE_STORE_TYPE: {{ .Values.fisco.nonceStoreType | quote }}
   BSN_BESU_NONCE_KEY_PREFIX: {{ .Values.fisco.nonceKeyPrefix | quote }}
   BSN_BESU_NONCE_LEASE_TTL_SECONDS: {{ .Values.fisco.nonceLeaseTtlSeconds | quote }}
   BSN_BESU_NONCE_LEASE_RENEW_INTERVAL_SECONDS: {{ .Values.fisco.nonceLeaseRenewIntervalSeconds | quote }}
+  BSN_BESU_NONCE_LEASE_ACQUIRE_TIMEOUT_SECONDS: {{ .Values.fisco.nonceLeaseAcquireTimeoutSeconds | quote }}
   BSN_BESU_NONCE_STATE_DIRECTORY: {{ .Values.fisco.nonceStateDirectory | quote }}
   FILE_KEY_ENVELOPE_ACTIVE_PROVIDER: {{ .Values.config.fileKeyEnvelopeActiveProvider | quote }}
   FILE_KEY_ENVELOPE_ACTIVE_PROVIDER_CONTRACT_VERSION: {{ .Values.config.fileKeyEnvelopeActiveProviderContractVersion | quote }}

@@ -5,6 +5,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.web3j.crypto.Credentials;
@@ -40,6 +41,7 @@ public final class BsnBesuRedisNonceStateStore implements BsnBesuNonceStateStore
 
     private static final Pattern SIGNER_PATTERN = Pattern.compile("^0x[0-9a-f]{40}$");
     private static final String OWNERSHIP_LOST_SENTINEL = "__OWNERSHIP_LOST__";
+    private static final long ACQUIRE_RETRY_BACKOFF_MILLIS = 250L;
 
     /**
      * Atomically acquire an exclusive lease for (chainId, signer) and issue a monotonic fencing token.
@@ -185,18 +187,18 @@ public final class BsnBesuRedisNonceStateStore implements BsnBesuNonceStateStore
                         "[BSN Besu] redis nonce leaseRenewIntervalSeconds 必须大于 0 且小于 leaseTtlSeconds"
                 );
             }
+            long leaseAcquireTimeoutSeconds = nonceConfig.getLeaseAcquireTimeoutSeconds();
+            if (leaseAcquireTimeoutSeconds < 0L) {
+                throw new IllegalStateException("[BSN Besu] redis nonce leaseAcquireTimeoutSeconds 不能为负数");
+            }
 
-            String keyBase = keyPrefix + ":" + chainId + ":" + canonicalSigner.substring(2);
+            // Use Redis Cluster hash-tag {chainId:signer} so multi-key Lua scripts always hit one slot.
+            String keyBase = keyPrefix + ":{" + chainId + ":" + canonicalSigner.substring(2) + "}";
             this.leaseKey = keyBase + ":lease";
             this.fenceKey = keyBase + ":fence";
             this.stateKey = keyBase + ":state";
 
-            Long acquiredToken = redisTemplate.execute(
-                    ACQUIRE_LEASE_SCRIPT,
-                    List.of(leaseKey, fenceKey),
-                    ownerId,
-                    String.valueOf(leaseTtlSeconds)
-            );
+            Long acquiredToken = acquireLeaseWithTimeout(leaseAcquireTimeoutSeconds);
             if (acquiredToken == null || acquiredToken <= 0L) {
                 throw new IllegalStateException(
                         "[BSN Besu] 当前 chainId/signer 已被另一个 writer 持有"
@@ -238,6 +240,8 @@ public final class BsnBesuRedisNonceStateStore implements BsnBesuNonceStateStore
             requireValidOwnership();
             this.persistedState = readPersistedState();
             return persistedState;
+        } catch (DataAccessException exception) {
+            throw new IOException("Failed to load BSN Besu nonce state from Redis", exception);
         } finally {
             ioLock.unlock();
         }
@@ -281,6 +285,8 @@ public final class BsnBesuRedisNonceStateStore implements BsnBesuNonceStateStore
             }
             this.leaseValidUntilNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(leaseTtlSeconds);
             this.persistedState = state;
+        } catch (DataAccessException exception) {
+            throw new IOException("Failed to save BSN Besu nonce state to Redis", exception);
         } finally {
             ioLock.unlock();
         }
@@ -302,6 +308,33 @@ public final class BsnBesuRedisNonceStateStore implements BsnBesuNonceStateStore
     /** Return the current instance's fencing token for testing and diagnostics. */
     long getFencingToken() {
         return fencingToken;
+    }
+
+    /**
+     * Try to acquire the exclusive Redis writer lease, optionally waiting for bounded rolling-update handoff.
+     */
+    private Long acquireLeaseWithTimeout(long leaseAcquireTimeoutSeconds) {
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(leaseAcquireTimeoutSeconds);
+        while (true) {
+            Long token = redisTemplate.execute(
+                    ACQUIRE_LEASE_SCRIPT,
+                    List.of(leaseKey, fenceKey),
+                    ownerId,
+                    String.valueOf(leaseTtlSeconds)
+            );
+            if (token != null && token > 0L) {
+                return token;
+            }
+            if (System.nanoTime() >= deadlineNanos) {
+                return token;
+            }
+            try {
+                Thread.sleep(ACQUIRE_RETRY_BACKOFF_MILLIS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("[BSN Besu] 获取 Redis nonce writer 租约时被中断", interrupted);
+            }
+        }
     }
 
     /** Return whether this store believes its writer lease is still active. */

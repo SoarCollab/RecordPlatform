@@ -6,7 +6,9 @@ metadata:
   labels:
     {{- include "record-platform.componentLabels" (dict "root" . "component" "backend") | nindent 4 }}
 spec:
+  {{- if not .Values.backend.hpa.enabled }}
   replicas: {{ .Values.backend.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "backend") | nindent 6 }}
@@ -16,9 +18,20 @@ spec:
         {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "backend") | nindent 8 }}
     spec:
       serviceAccountName: {{ include "record-platform.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "backend") | nindent 14 }}
       containers:
         - name: backend
           image: {{ include "record-platform.image" (dict "root" . "image" .Values.backend.image) }}
@@ -38,8 +51,16 @@ spec:
           env:
             - name: SERVER_PORT
               value: {{ .Values.backend.service.port | quote }}
+            - name: SERVER_SERVLET_CONTEXT_PATH
+              value: {{ .Values.backend.contextPath | quote }}
+            - name: SSL_ENABLED
+              value: "false"
             - name: REQUIRE_SSL
               value: "false"
+            - name: SNOWFLAKE_WORKER_ID
+              value: "-1"
+            - name: SNOWFLAKE_DATA_CENTER_ID
+              value: "-1"
             - name: OTEL_SERVICE_NAME
               value: record-platform-web
           startupProbe:

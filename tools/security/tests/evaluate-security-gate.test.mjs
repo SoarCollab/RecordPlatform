@@ -1,31 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
 
 import {
+  escapeMarkdownCell,
   evaluateGate,
   extractSemgrepFindings,
   extractSlitherFindings,
   extractTrivyFindings,
+  normalizeSeverity,
+  parseArgs,
   renderMarkdown,
 } from "../scripts/evaluate-security-gate.mjs";
 
-const POLICY = {
-  schemaVersion: "1.0.0",
-  mode: "enforce",
-  blockingSeverities: {
-    semgrep: ["CRITICAL", "HIGH"],
-    trivy: ["CRITICAL", "HIGH"],
-    slither: ["HIGH"],
-  },
-  exceptions: [],
-};
-
 const NOW = new Date("2026-12-05T12:00:00Z");
 
-test("passes when only informational/medium findings are present", () => {
+async function loadCheckedInPolicy() {
+  const policyPath = path.resolve("tools/security/security-gate-policy.json");
+  return JSON.parse(await fs.readFile(policyPath, "utf8"));
+}
+
+test("checked-in policy passes when only medium/informational findings are present", async () => {
+  const policy = await loadCheckedInPolicy();
   const findings = [
     ...extractSemgrepFindings({
       results: [{ check_id: "rule.med", path: "src/App.java", extra: { severity: "WARNING" } }],
+      errors: [],
     }),
     ...extractSlitherFindings({
       results: {
@@ -41,18 +42,35 @@ test("passes when only informational/medium findings are present", () => {
     }),
   ];
 
-  const result = evaluateGate({ policy: POLICY, findings, scannerErrors: [], modeOverride: "", now: NOW });
+  const result = evaluateGate({
+    policy,
+    findings,
+    activeScanners: ["semgrep", "slither"],
+    scannerErrors: [],
+    modeOverride: "",
+    now: NOW,
+  });
   assert.equal(result.passed, true);
   assert.equal(result.totals.blockingViolations, 0);
 });
 
-test("fails closed on unexempted HIGH/CRITICAL findings across scanners", () => {
+test("fails closed on CRITICAL Slither and Trivy findings even if only HIGH threshold is listed", async () => {
+  const highOnlyPolicy = {
+    schemaVersion: "1.0.0",
+    mode: "enforce",
+    blockingSeverities: {
+      semgrep: ["HIGH"],
+      trivy: ["HIGH"],
+      slither: ["HIGH"],
+    },
+    exceptions: [],
+  };
   const findings = [
     ...extractTrivyFindings({
       Results: [
         {
           Target: "pom.xml",
-          Vulnerabilities: [{ VulnerabilityID: "CVE-2026-0001", PkgName: "foo", Severity: "CRITICAL", Title: "rce" }],
+          Vulnerabilities: [{ VulnerabilityID: "CVE-2026-0001", PkgName: "foo", Severity: "CRITICAL", Title: "a\\b|c" }],
         },
       ],
     }),
@@ -61,8 +79,8 @@ test("fails closed on unexempted HIGH/CRITICAL findings across scanners", () => 
         detectors: [
           {
             check: "reentrancy-eth",
-            impact: "High",
-            description: "reentrancy",
+            impact: "Critical",
+            description: "critical reentrancy",
             elements: [{ source_mapping: { filename_relative: "Sharing.sol" } }],
           },
         ],
@@ -70,15 +88,26 @@ test("fails closed on unexempted HIGH/CRITICAL findings across scanners", () => 
     }),
   ];
 
-  const result = evaluateGate({ policy: POLICY, findings, scannerErrors: [], modeOverride: "", now: NOW });
+  const result = evaluateGate({
+    policy: highOnlyPolicy,
+    findings,
+    activeScanners: ["trivy", "slither"],
+    scannerErrors: [],
+    modeOverride: "",
+    now: NOW,
+  });
   assert.equal(result.passed, false);
   assert.equal(result.totals.blockingViolations, 2);
-  assert.match(renderMarkdown(result), /Verdict: \*\*FAIL\*\*/);
+  const md = renderMarkdown(result);
+  assert.match(md, /Verdict: \*\*FAIL\*\*/);
+  assert.match(md, /a\\\\b\\\|c/);
+  assert.equal(escapeMarkdownCell("a\\|b"), "a\\\\\\|b");
 });
 
-test("allows active time-bounded exception and fails closed once expired", () => {
-  const policyWithException = {
-    ...POLICY,
+test("allows active time-bounded exception, rejects expired or wildcard ruleId exceptions", async () => {
+  const policy = await loadCheckedInPolicy();
+  const withActive = {
+    ...policy,
     exceptions: [
       {
         id: "EX-001",
@@ -102,18 +131,20 @@ test("allows active time-bounded exception and fails closed once expired", () =>
   });
 
   const activeResult = evaluateGate({
-    policy: policyWithException,
+    policy: withActive,
     findings,
+    activeScanners: ["trivy"],
     scannerErrors: [],
     modeOverride: "",
-    now: new Date("2026-12-05T12:00:00Z"),
+    now: NOW,
   });
   assert.equal(activeResult.passed, true);
   assert.equal(activeResult.totals.exemptedFindings, 1);
 
   const expiredResult = evaluateGate({
-    policy: policyWithException,
+    policy: withActive,
     findings,
+    activeScanners: ["trivy"],
     scannerErrors: [],
     modeOverride: "",
     now: new Date("2026-12-11T00:00:00Z"),
@@ -121,30 +152,63 @@ test("allows active time-bounded exception and fails closed once expired", () =>
   assert.equal(expiredResult.passed, false);
   assert.equal(expiredResult.totals.invalidOrExpiredExceptions, 1);
   assert.equal(expiredResult.totals.blockingViolations, 1);
+
+  const wildcardPolicy = {
+    ...policy,
+    exceptions: [
+      {
+        id: "EX-WILD",
+        scanner: "trivy",
+        ruleId: "*",
+        target: "*",
+        reason: "broad",
+        owner: "sec",
+        expiresAt: "2026-12-10T00:00:00Z",
+      },
+    ],
+  };
+  const wildcardResult = evaluateGate({
+    policy: wildcardPolicy,
+    findings,
+    activeScanners: ["trivy"],
+    scannerErrors: [],
+    modeOverride: "",
+    now: NOW,
+  });
+  assert.equal(wildcardResult.passed, false);
+  assert.equal(wildcardResult.totals.invalidOrExpiredExceptions, 1);
+  assert.equal(wildcardResult.totals.blockingViolations, 1);
 });
 
-test("fails closed on malformed exception or missing scanner input in enforce mode", () => {
-  const malformedPolicy = {
-    ...POLICY,
-    exceptions: [{ id: "EX-BAD", scanner: "semgrep", ruleId: "r1" }],
-  };
+test("fails closed on malformed scanner JSON, missing policy threshold, and clarifies observe verdict", async () => {
+  const policy = await loadCheckedInPolicy();
+  assert.throws(() => extractSemgrepFindings({ results: [], errors: [{ message: "parse err" }] }), /scan error/i);
+  assert.throws(() => extractTrivyFindings({}), /Results/);
+  assert.throws(() => extractSlitherFindings({}), /detectors/);
+  assert.throws(() => parseArgs(["--unknown"]), /Unknown/);
+  assert.equal(normalizeSeverity("ERROR"), "HIGH");
+  assert.equal(normalizeSeverity("unexpected"), "UNKNOWN");
+
+  const missingScannerPolicy = { ...policy, blockingSeverities: {} };
   const result = evaluateGate({
-    policy: malformedPolicy,
+    policy: missingScannerPolicy,
     findings: [],
+    activeScanners: ["semgrep"],
     scannerErrors: ["Semgrep JSON missing"],
     modeOverride: "",
     now: NOW,
   });
   assert.equal(result.passed, false);
-  assert.equal(result.totals.invalidOrExpiredExceptions, 1);
-  assert.equal(result.totals.scannerErrors, 1);
+  assert.equal(result.totals.scannerErrors, 2);
 
   const observeOverride = evaluateGate({
-    policy: malformedPolicy,
+    policy: missingScannerPolicy,
     findings: [],
+    activeScanners: ["semgrep"],
     scannerErrors: ["Semgrep JSON missing"],
     modeOverride: "observe",
     now: NOW,
   });
   assert.equal(observeOverride.passed, true);
+  assert.match(renderMarkdown(observeOverride), /OBSERVE \(NON-BLOCKING VIOLATIONS PRESENT\)/);
 });

@@ -97,7 +97,7 @@ flowchart TB
 - **`BSN_BESU_NONCE_STORE_TYPE=redis`（推荐 Kubernetes/多副本）**：通过 Redis 原子 Lua 租约 + 单调递增 Fencing Token 在多个 `platform-fisco` 副本间序列化同一 `(chainId, signer)` 的 writer 所有权，允许无重叠（fail-closed fencing）的滚动更新与自动故障切换。
 - **`BSN_BESU_NONCE_STORE_TYPE=file`（默认，单主机兼容）**：一个 `(chainId, signer)` 只允许一个 active writer，并必须使用持久化的 `BSN_BESU_NONCE_STATE_DIRECTORY`。冷备只能在旧 writer 已从外部 fence 且能够使用同一个可靠锁/状态卷后启动。
 
-RabbitMQ 4.x 已移除 Classic Mirrored Queues，默认通过 `RABBITMQ_QUORUM_QUEUES_ENABLED=true` 声明 Quorum Queues；迁移期间如需兼容旧版 broker，可显式设置 `RABBITMQ_QUORUM_QUEUES_ENABLED=false` 回退。
+RabbitMQ 4.x 已移除 Classic Mirrored Queues，默认通过 `RABBITMQ_QUORUM_QUEUES_ENABLED=true` 声明 Quorum Queues；若从保留 classic queue 定义的旧 `rabbitmq_data` 持久卷升级，需先排空并重建队列（否则 broker 会以 precondition-failed 拒绝声明），或临时设置 `RABBITMQ_QUORUM_QUEUES_ENABLED=false` 回退。
 
 ### 存储故障域
 

@@ -7,6 +7,10 @@ metadata:
     {{- include "record-platform.componentLabels" (dict "root" . "component" "fisco") | nindent 4 }}
 spec:
   replicas: {{ .Values.fisco.replicaCount }}
+  {{- if eq .Values.fisco.nonceStoreType "file" }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "fisco") | nindent 6 }}
@@ -16,6 +20,10 @@ spec:
         {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "fisco") | nindent 8 }}
     spec:
       serviceAccountName: {{ include "record-platform.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       terminationGracePeriodSeconds: {{ .Values.fisco.terminationGracePeriodSeconds }}
@@ -78,5 +86,10 @@ spec:
         - name: fisco-native
           emptyDir: {}
         - name: besu-nonce
+          {{- if .Values.fisco.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "record-platform.fullname" . }}-fisco-nonce
+          {{- else }}
           emptyDir: {}
+          {{- end }}
 {{- end }}

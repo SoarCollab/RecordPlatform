@@ -4,7 +4,7 @@
   "blockingSeverities": {
     "semgrep": ["CRITICAL", "HIGH"],
     "trivy": ["CRITICAL", "HIGH"],
-    "slither": ["HIGH"]
+    "slither": ["CRITICAL", "HIGH"]
   },
   "exceptions": []
 }

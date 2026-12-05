@@ -114,8 +114,8 @@ class BsnBesuRedisNonceStateStoreIT {
         try {
             oldWriter.save(FIRST_CREDENTIALS.getAddress(), acceptedState(5));
             oldWriter.pauseRenewalForTesting();
-            String leaseKey = "fisco:bsn-besu:nonce:" + CHAIN_ID + ":"
-                    + FIRST_CREDENTIALS.getAddress().substring(2).toLowerCase() + ":lease";
+            String leaseKey = "fisco:bsn-besu:nonce:{" + CHAIN_ID + ":"
+                    + FIRST_CREDENTIALS.getAddress().substring(2).toLowerCase() + "}:lease";
 
             // Wait for the short lease TTL to expire naturally without external deletion of state/fence.
             long deadline = System.nanoTime() + Duration.ofSeconds(6).toNanos();

@@ -2,8 +2,16 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const VALID_MODES = new Set(["enforce", "observe"]);
+const SEVERITY_RANK = new Map([
+  ["CRITICAL", 4],
+  ["HIGH", 3],
+  ["MEDIUM", 2],
+  ["LOW", 1],
+  ["INFO", 0],
+]);
 const SEVERITY_MAP = new Map([
   ["CRITICAL", "CRITICAL"],
   ["HIGH", "HIGH"],
@@ -81,7 +89,20 @@ export function normalizeSeverity(rawSeverity) {
 }
 
 /**
+ * Escape backslashes before pipe characters so Markdown table cells stay well-formed.
+ *
+ * @param {unknown} value Cell text
+ * @returns {string} Escaped cell text
+ */
+export function escapeMarkdownCell(value) {
+  return String(value ?? "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|");
+}
+
+/**
  * Validate unified policy exceptions and split into active vs invalid/expired records.
+ * Wildcard ruleId (`*`) is rejected so exceptions always scope to a concrete rule.
  *
  * @param {Array<any>} exceptions Policy exception entries
  * @param {Date} now Evaluation timestamp
@@ -108,6 +129,18 @@ export function validateExceptions(exceptions, now) {
         target,
         expiresAt: expiresAtRaw,
         issue: "malformed_exception_missing_required_fields",
+      });
+      continue;
+    }
+
+    if (ruleId === "*") {
+      invalidOrExpired.push({
+        id,
+        scanner,
+        ruleId,
+        target,
+        expiresAt: expiresAtRaw,
+        issue: "wildcard_ruleId_forbidden",
       });
       continue;
     }
@@ -152,11 +185,16 @@ export function validateExceptions(exceptions, now) {
 }
 
 /**
- * Extract normalized findings from Semgrep JSON.
+ * Extract normalized findings from Semgrep JSON and fail closed on execution errors or malformed payloads.
  */
 export function extractSemgrepFindings(payload) {
-  const results = Array.isArray(payload?.results) ? payload.results : [];
-  return results.map((item) => ({
+  if (!payload || typeof payload !== "object" || !Array.isArray(payload.results)) {
+    throw new Error("Malformed Semgrep JSON: expected object with results array");
+  }
+  if (Array.isArray(payload.errors) && payload.errors.length > 0) {
+    throw new Error(`Semgrep reported ${payload.errors.length} scan error(s)`);
+  }
+  return payload.results.map((item) => ({
     scanner: "semgrep",
     ruleId: String(item?.check_id || "unknown"),
     target: String(item?.path || "unknown"),
@@ -166,12 +204,14 @@ export function extractSemgrepFindings(payload) {
 }
 
 /**
- * Extract normalized findings from Trivy filesystem JSON.
+ * Extract normalized findings from Trivy filesystem JSON and fail closed on malformed payloads.
  */
 export function extractTrivyFindings(payload) {
-  const groups = Array.isArray(payload?.Results) ? payload.Results : [];
+  if (!payload || typeof payload !== "object" || !Array.isArray(payload.Results)) {
+    throw new Error("Malformed Trivy JSON: expected object with Results array");
+  }
   const findings = [];
-  for (const group of groups) {
+  for (const group of payload.Results) {
     const target = String(group?.Target || "unknown");
     const vulns = Array.isArray(group?.Vulnerabilities) ? group.Vulnerabilities : [];
     for (const vuln of vulns) {
@@ -188,16 +228,21 @@ export function extractTrivyFindings(payload) {
 }
 
 /**
- * Extract normalized findings from Slither JSON output.
+ * Extract normalized findings from Slither JSON output and fail closed on malformed payloads.
  */
 export function extractSlitherFindings(payload) {
-  let detectors = [];
+  let detectors = null;
   if (Array.isArray(payload)) {
     detectors = payload;
-  } else if (Array.isArray(payload?.results?.detectors)) {
-    detectors = payload.results.detectors;
-  } else if (Array.isArray(payload?.detectors)) {
-    detectors = payload.detectors;
+  } else if (payload && typeof payload === "object") {
+    if (Array.isArray(payload?.results?.detectors)) {
+      detectors = payload.results.detectors;
+    } else if (Array.isArray(payload?.detectors)) {
+      detectors = payload.detectors;
+    }
+  }
+  if (!Array.isArray(detectors)) {
+    throw new Error("Malformed Slither JSON: expected detectors array");
   }
 
   return detectors.map((detector) => {
@@ -222,6 +267,39 @@ export function extractSlitherFindings(payload) {
 }
 
 /**
+ * Resolve minimum blocking severity rank per scanner from policy (case-insensitive keys).
+ */
+function resolveMinimumBlockingRank(policy, activeScanners) {
+  const rawThresholds = policy?.blockingSeverities;
+  const normalizedMap = new Map();
+  if (rawThresholds && typeof rawThresholds === "object") {
+    for (const [key, val] of Object.entries(rawThresholds)) {
+      normalizedMap.set(key.trim().toLowerCase(), val);
+    }
+  }
+
+  const ranks = new Map();
+  const policyErrors = [];
+  for (const scanner of activeScanners) {
+    const list = normalizedMap.get(scanner);
+    if (!Array.isArray(list) || list.length === 0) {
+      policyErrors.push(`Missing blockingSeverities policy configuration for scanner '${scanner}'`);
+      continue;
+    }
+    const minRank = list
+      .map((s) => SEVERITY_RANK.get(String(s).trim().toUpperCase()))
+      .filter((r) => r !== undefined)
+      .reduce((acc, r) => Math.min(acc, r), Infinity);
+    if (!Number.isFinite(minRank)) {
+      policyErrors.push(`Invalid blockingSeverities entries for scanner '${scanner}'`);
+      continue;
+    }
+    ranks.set(scanner, minRank);
+  }
+  return { ranks, policyErrors };
+}
+
+/**
  * Match a finding against an active exception entry.
  */
 function findMatchingException(finding, activeExceptions) {
@@ -229,7 +307,7 @@ function findMatchingException(finding, activeExceptions) {
     if (ex.scanner !== finding.scanner) {
       return false;
     }
-    if (ex.ruleId !== "*" && ex.ruleId !== finding.ruleId) {
+    if (ex.ruleId !== finding.ruleId) {
       return false;
     }
     return ex.target === "*" || finding.target === ex.target || finding.target.startsWith(`${ex.target}:`);
@@ -239,25 +317,29 @@ function findMatchingException(finding, activeExceptions) {
 /**
  * Evaluate findings against the unified gate policy.
  *
- * @param {object} params Policy, scanner payloads, missing-file errors, mode, and timestamp
+ * @param {object} params Policy, findings, activeScanners, scannerErrors, modeOverride, and now
  */
-export function evaluateGate({ policy, findings, scannerErrors, modeOverride, now }) {
+export function evaluateGate({ policy, findings, activeScanners = [], scannerErrors = [], modeOverride, now }) {
   const mode = modeOverride || String(policy?.mode || "enforce").trim().toLowerCase();
   if (!VALID_MODES.has(mode)) {
     throw new Error(`Invalid gate mode: ${mode}`);
   }
 
-  const blockingSeverities = policy?.blockingSeverities || {};
+  const scannersToCheck = activeScanners.length > 0
+    ? [...new Set(activeScanners.map((s) => s.trim().toLowerCase()))]
+    : [...new Set(findings.map((f) => f.scanner))];
+
+  const { ranks, policyErrors } = resolveMinimumBlockingRank(policy, scannersToCheck);
+  const combinedErrors = [...scannerErrors, ...policyErrors];
   const { active: activeExceptions, invalidOrExpired } = validateExceptions(policy?.exceptions, now);
 
   const blockingViolations = [];
   const exemptedFindings = [];
 
   for (const finding of findings) {
-    const thresholdList = Array.isArray(blockingSeverities[finding.scanner])
-      ? blockingSeverities[finding.scanner].map((s) => String(s).toUpperCase())
-      : [];
-    if (!thresholdList.includes(finding.severity)) {
+    const minRank = ranks.get(finding.scanner);
+    const findingRank = SEVERITY_RANK.get(finding.severity);
+    if (minRank === undefined || findingRank === undefined || findingRank < minRank) {
       continue;
     }
     const matched = findMatchingException(finding, activeExceptions);
@@ -269,8 +351,8 @@ export function evaluateGate({ policy, findings, scannerErrors, modeOverride, no
   }
 
   const failedReasons = [];
-  if (scannerErrors.length > 0) {
-    failedReasons.push(...scannerErrors);
+  if (combinedErrors.length > 0) {
+    failedReasons.push(...combinedErrors);
   }
   if (invalidOrExpired.length > 0) {
     failedReasons.push(`${invalidOrExpired.length} invalid or expired exception(s) in policy`);
@@ -290,12 +372,12 @@ export function evaluateGate({ policy, findings, scannerErrors, modeOverride, no
       blockingViolations: blockingViolations.length,
       exemptedFindings: exemptedFindings.length,
       invalidOrExpiredExceptions: invalidOrExpired.length,
-      scannerErrors: scannerErrors.length,
+      scannerErrors: combinedErrors.length,
     },
     blockingViolations,
     exemptedFindings,
     invalidOrExpiredExceptions: invalidOrExpired,
-    scannerErrors,
+    scannerErrors: combinedErrors,
   };
 }
 
@@ -303,12 +385,17 @@ export function evaluateGate({ policy, findings, scannerErrors, modeOverride, no
  * Render evaluation result as concise Markdown for GitHub Step Summary.
  */
 export function renderMarkdown(result) {
+  let verdict = result.passed ? "PASS" : "FAIL";
+  if (result.mode === "observe" && result.failedReasons.length > 0) {
+    verdict = "OBSERVE (NON-BLOCKING VIOLATIONS PRESENT)";
+  }
+
   const lines = [
     "# P6 Unified Security Gate Report",
     "",
     `- Evaluated At (UTC): \`${result.evaluatedAt}\``,
     `- Mode: \`${result.mode}\``,
-    `- Verdict: **${result.passed ? "PASS" : "FAIL"}**`,
+    `- Verdict: **${verdict}**`,
     `- Scanned Findings: ${result.totals.scannedFindings}`,
     `- Blocking Violations: ${result.totals.blockingViolations}`,
     `- Active Exempted Findings: ${result.totals.exemptedFindings}`,
@@ -317,9 +404,9 @@ export function renderMarkdown(result) {
   ];
 
   if (result.scannerErrors.length > 0) {
-    lines.push("## Scanner Errors", "");
+    lines.push("## Scanner or Policy Errors", "");
     for (const err of result.scannerErrors) {
-      lines.push(`- ${err}`);
+      lines.push(`- ${escapeMarkdownCell(err)}`);
     }
     lines.push("");
   }
@@ -327,7 +414,7 @@ export function renderMarkdown(result) {
   if (result.invalidOrExpiredExceptions.length > 0) {
     lines.push("## Invalid or Expired Policy Exceptions (Fail Closed)", "");
     for (const ex of result.invalidOrExpiredExceptions) {
-      lines.push(`- \`${ex.id}\` (${ex.scanner} / ${ex.ruleId}): ${ex.issue} (expiresAt=${ex.expiresAt})`);
+      lines.push(`- \`${escapeMarkdownCell(ex.id)}\` (${escapeMarkdownCell(ex.scanner)} / ${escapeMarkdownCell(ex.ruleId)}): ${escapeMarkdownCell(ex.issue)} (expiresAt=${escapeMarkdownCell(ex.expiresAt)})`);
     }
     lines.push("");
   }
@@ -337,7 +424,7 @@ export function renderMarkdown(result) {
     lines.push("| Scanner | Severity | Rule | Target | Message |");
     lines.push("|---|---|---|---|---|");
     for (const v of result.blockingViolations) {
-      lines.push(`| ${v.scanner} | ${v.severity} | \`${v.ruleId}\` | \`${v.target}\` | ${v.message.replace(/\|/g, "\\|")} |`);
+      lines.push(`| ${escapeMarkdownCell(v.scanner)} | ${escapeMarkdownCell(v.severity)} | \`${escapeMarkdownCell(v.ruleId)}\` | \`${escapeMarkdownCell(v.target)}\` | ${escapeMarkdownCell(v.message)} |`);
     }
     lines.push("");
   }
@@ -374,33 +461,50 @@ async function main() {
 
   const scannerErrors = [];
   const findings = [];
+  const activeScanners = [];
 
   if (options.semgrepPath) {
+    activeScanners.push("semgrep");
     const payload = await readJsonRequired(options.semgrepPath, "Semgrep JSON", scannerErrors);
     if (payload) {
-      findings.push(...extractSemgrepFindings(payload));
+      try {
+        findings.push(...extractSemgrepFindings(payload));
+      } catch (err) {
+        scannerErrors.push(err.message);
+      }
     }
   }
   if (options.trivyPath) {
+    activeScanners.push("trivy");
     const payload = await readJsonRequired(options.trivyPath, "Trivy JSON", scannerErrors);
     if (payload) {
-      findings.push(...extractTrivyFindings(payload));
+      try {
+        findings.push(...extractTrivyFindings(payload));
+      } catch (err) {
+        scannerErrors.push(err.message);
+      }
     }
   }
   if (options.slitherPath) {
+    activeScanners.push("slither");
     const payload = await readJsonRequired(options.slitherPath, "Slither JSON", scannerErrors);
     if (payload) {
-      findings.push(...extractSlitherFindings(payload));
+      try {
+        findings.push(...extractSlitherFindings(payload));
+      } catch (err) {
+        scannerErrors.push(err.message);
+      }
     }
   }
 
-  if (!options.semgrepPath && !options.trivyPath && !options.slitherPath) {
+  if (activeScanners.length === 0) {
     scannerErrors.push("No scanner report input specified");
   }
 
   const result = evaluateGate({
     policy,
     findings,
+    activeScanners,
     scannerErrors,
     modeOverride: options.modeOverride,
     now,
@@ -421,7 +525,9 @@ async function main() {
   }
 }
 
-const isCli = import.meta.url === `file://${path.resolve(process.argv[1] || "")}`;
+const isCli = process.argv[1]
+  ? import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+  : false;
 if (isCli) {
   main().catch((err) => {
     process.stderr.write(`[evaluate-security-gate] failed: ${err.message}\n`);

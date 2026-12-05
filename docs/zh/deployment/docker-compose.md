@@ -103,9 +103,9 @@ services:
       - RUSTFS_CONSOLE_ENABLE=true
       - RUSTFS_VOLUMES=/data
     volumes:
-      - minio_a_data:/data
+      - rustfs_a_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:9000/health || exit 1"]
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -125,9 +125,9 @@ services:
       - RUSTFS_CONSOLE_ENABLE=true
       - RUSTFS_VOLUMES=/data
     volumes:
-      - minio_b_data:/data
+      - rustfs_b_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:9000/health || exit 1"]
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -172,8 +172,8 @@ volumes:
   mysql_data:
   redis_data:
   rabbitmq_data:
-  minio_a_data:
-  minio_b_data:
+  rustfs_a_data:
+  rustfs_b_data:
 ```
 
 ## 应用服务

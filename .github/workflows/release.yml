@@ -311,6 +311,14 @@ jobs:
       - name: Push Docker images and capture immutable digests
         id: push_images
         run: |
+          for component in backend verifier fisco storage frontend; do
+            tag_file="release-bundle/release-images/${component}.tags"
+            if [ ! -s "$tag_file" ]; then
+              echo "Missing or empty image tag file: $tag_file" >&2
+              exit 1
+            fi
+          done
+
           : > release-bundle/release-images/pushed-digests.txt
           for component in backend verifier fisco storage frontend; do
             tag_file="release-bundle/release-images/${component}.tags"
@@ -325,6 +333,10 @@ jobs:
                 digest="${repo_digest##*@}"
               fi
             done < "$tag_file"
+            if [ -z "$repo" ] || ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "Failed to capture valid RepoDigest for $component (repo=$repo, digest=$digest)" >&2
+              exit 1
+            fi
             echo "${component}_repo=${repo}" >> "$GITHUB_OUTPUT"
             echo "${component}_digest=${digest}" >> "$GITHUB_OUTPUT"
             echo "${repo}@${digest}" >> release-bundle/release-images/pushed-digests.txt

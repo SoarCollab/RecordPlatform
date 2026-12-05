@@ -97,7 +97,7 @@ The `fisco` recommendation is chain-mode dependent. With `BLOCKCHAIN_ACTIVE=bsn-
 - **`BSN_BESU_NONCE_STORE_TYPE=redis` (Recommended for Kubernetes / multi-replica)**: serializes writer ownership per `(chainId, signer)` using Redis atomic Lua leases and monotonic fencing tokens, allowing safe rolling updates and automated failover across replicas.
 - **`BSN_BESU_NONCE_STORE_TYPE=file` (Default single-host compatible)**: only one active writer may own that `(chainId, signer)` using a durable `BSN_BESU_NONCE_STATE_DIRECTORY`; a cold standby can start only after the old writer is externally fenced.
 
-RabbitMQ 4.x removes Classic Mirrored Queues and declares Quorum Queues by default (`RABBITMQ_QUORUM_QUEUES_ENABLED=true`). For legacy broker rollback, explicitly set `RABBITMQ_QUORUM_QUEUES_ENABLED=false`.
+RabbitMQ 4.x removes Classic Mirrored Queues and declares Quorum Queues by default (`RABBITMQ_QUORUM_QUEUES_ENABLED=true`). When upgrading a persistent `rabbitmq_data` volume containing legacy classic queues, drain and recreate those queues first (otherwise RabbitMQ rejects declaration with a precondition-failed error), or temporarily set `RABBITMQ_QUORUM_QUEUES_ENABLED=false`.
 
 ### Storage Fault Domains
 

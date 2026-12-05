@@ -39,6 +39,7 @@ blockchain:
       key-prefix: ${BSN_BESU_NONCE_KEY_PREFIX:fisco:bsn-besu:nonce}
       lease-ttl-seconds: ${BSN_BESU_NONCE_LEASE_TTL_SECONDS:30}
       lease-renew-interval-seconds: ${BSN_BESU_NONCE_LEASE_RENEW_INTERVAL_SECONDS:10}
+      lease-acquire-timeout-seconds: ${BSN_BESU_NONCE_LEASE_ACQUIRE_TIMEOUT_SECONDS:0}
 
 ### Java sdk configuration (Local FISCO BCOS)
 bcos:
