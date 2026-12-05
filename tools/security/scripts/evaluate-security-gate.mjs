@@ -207,7 +207,13 @@ export function extractSemgrepFindings(payload) {
  * Extract normalized findings from Trivy filesystem JSON and fail closed on malformed payloads.
  */
 export function extractTrivyFindings(payload) {
-  if (!payload || typeof payload !== "object" || !Array.isArray(payload.Results)) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Malformed Trivy JSON: expected object with Results array");
+  }
+  if (!Array.isArray(payload.Results)) {
+    if (typeof payload.SchemaVersion === "number" && (payload.Results === undefined || payload.Results === null)) {
+      return [];
+    }
     throw new Error("Malformed Trivy JSON: expected object with Results array");
   }
   const findings = [];
@@ -228,9 +234,16 @@ export function extractTrivyFindings(payload) {
 }
 
 /**
- * Extract normalized findings from Slither JSON output and fail closed on malformed payloads.
+ * Extract normalized findings from Slither JSON output and fail closed on execution errors or malformed payloads.
  */
 export function extractSlitherFindings(payload) {
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    const hasError = payload.error !== undefined && payload.error !== null && String(payload.error).trim() !== "";
+    if (payload.success === false || hasError) {
+      throw new Error(`Slither reported scan error: ${hasError ? payload.error : "success=false"}`);
+    }
+  }
+
   let detectors = null;
   if (Array.isArray(payload)) {
     detectors = payload;
@@ -239,10 +252,18 @@ export function extractSlitherFindings(payload) {
       detectors = payload.results.detectors;
     } else if (Array.isArray(payload?.detectors)) {
       detectors = payload.detectors;
+    } else if (
+      payload.success === true
+      && payload.results
+      && typeof payload.results === "object"
+      && !Array.isArray(payload.results)
+      && payload.results.detectors === undefined
+    ) {
+      detectors = [];
     }
   }
   if (!Array.isArray(detectors)) {
-    throw new Error("Malformed Slither JSON: expected detectors array");
+    throw new Error("Malformed Slither JSON: expected detectors array or successful empty results");
   }
 
   return detectors.map((detector) => {

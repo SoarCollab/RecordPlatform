@@ -180,7 +180,14 @@ test("allows active time-bounded exception, rejects expired or wildcard ruleId e
   assert.equal(wildcardResult.totals.blockingViolations, 1);
 });
 
-test("fails closed on malformed scanner JSON, missing policy threshold, and clarifies observe verdict", async () => {
+test("accepts zero-finding Slither and Trivy payloads while rejecting scan errors and malformed payloads", async () => {
+  assert.deepEqual(extractSlitherFindings({ success: true, error: null, results: {} }), []);
+  assert.throws(
+    () => extractSlitherFindings({ success: false, error: "solc failed", results: {} }),
+    /scan error/i,
+  );
+  assert.deepEqual(extractTrivyFindings({ SchemaVersion: 2 }), []);
+
   const policy = await loadCheckedInPolicy();
   assert.throws(() => extractSemgrepFindings({ results: [], errors: [{ message: "parse err" }] }), /scan error/i);
   assert.throws(() => extractTrivyFindings({}), /Results/);
