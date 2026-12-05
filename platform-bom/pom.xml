@@ -22,9 +22,9 @@
         <java.version>21</java.version>
         <dubbo.version>3.3.7</dubbo.version>
         <protobuf.version>4.36.2</protobuf.version>
-        <netty.version>4.2.20.Final</netty.version>
+        <netty.version>4.2.21.Final</netty.version>
         <log4j2.version>2.26.1</log4j2.version>
-        <commons-lang3.version>3.21.0</commons-lang3.version>
+        <commons-lang3.version>3.22.0</commons-lang3.version>
         <commons-compress.version>1.28.0</commons-compress.version>
         <commons-io.version>2.22.0</commons-io.version>
         <httpclient5.version>5.6.3</httpclient5.version>
@@ -36,7 +36,7 @@
         <testcontainers.version>2.0.5</testcontainers.version>
         <jacoco.version>0.8.16</jacoco.version>
         <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
-        <maven-compiler-plugin.version>3.15.0</maven-compiler-plugin.version>
+        <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
         <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
         <!-- Spring Cloud / Spring Cloud Alibaba BOMs are imported per consumer module
              (platform-storage, backend-web) rather than globally here to preserve
@@ -44,10 +44,10 @@
              Spring Cloud BOM before Spring Cloud Alibaba BOM. -->
         <spring-cloud.version>2025.1.4</spring-cloud.version>
         <spring-cloud-alibaba-dependencies.version>2025.1.0.0</spring-cloud-alibaba-dependencies.version>
-        <jackson2.version>2.21.7</jackson2.version>
-        <micrometer.version>1.17.2</micrometer.version>
-        <aws.sdk.version>2.57.12</aws.sdk.version>
-        <bcprov.version>1.86</bcprov.version>
+        <jackson2.version>2.23.0</jackson2.version>
+        <micrometer.version>1.18.0</micrometer.version>
+        <aws.sdk.version>2.59.15</aws.sdk.version>
+        <bcprov.version>1.87</bcprov.version>
     </properties>
 
     <dependencyManagement>
