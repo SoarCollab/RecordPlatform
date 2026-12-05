@@ -4,6 +4,8 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 
 WORKDIR /workspace
+COPY platform-bom/ platform-bom/
+RUN mvn -f platform-bom/pom.xml install -N -q
 COPY platform-verifier/ platform-verifier/
 RUN mvn -f platform-verifier/pom.xml -pl web-verifier -am clean package -DskipTests -q
 

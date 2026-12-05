@@ -15,9 +15,10 @@ import java.util.List;
 public interface OutboxEventMapper extends BaseMapper<OutboxEvent> {
 
     /**
-     * 获取待发送事件（定时任务按租户调用）
+     * Fetches due pending events for a tenant inside an active transaction using SKIP LOCKED.
      */
-    @Select("SELECT id, tenant_id, trace_id, aggregate_type, aggregate_id, event_type, payload, status, next_attempt_at, retry_count, create_time, sent_time " +
+    @Select("SELECT id, tenant_id, trace_id, aggregate_type, aggregate_id, event_type, payload, status, " +
+            "claim_token, claimed_at, lease_until, next_attempt_at, retry_count, create_time, sent_time " +
             "FROM outbox_event " +
             "WHERE status = 'PENDING' AND tenant_id = #{tenantId} AND next_attempt_at <= #{now} " +
             "ORDER BY create_time LIMIT #{limit} FOR UPDATE SKIP LOCKED")
@@ -26,17 +27,58 @@ public interface OutboxEventMapper extends BaseMapper<OutboxEvent> {
                                          @Param("limit") int limit);
 
     /**
+     * Atomically claims a batch of pending events under an instance-scoped lease token.
+     */
+    @Update("<script>" +
+            "UPDATE outbox_event " +
+            "SET status = 'CLAIMED', claim_token = #{claimToken}, claimed_at = #{claimedAt}, lease_until = #{leaseUntil} " +
+            "WHERE status = 'PENDING' AND id IN " +
+            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
+            "</script>")
+    int claimEventsByIds(@Param("ids") List<String> ids,
+                         @Param("claimToken") String claimToken,
+                         @Param("claimedAt") Date claimedAt,
+                         @Param("leaseUntil") Date leaseUntil);
+
+    /**
+     * Reclaims claimed events whose lease has expired so surviving instances can retry them.
+     */
+    @Update("UPDATE outbox_event " +
+            "SET status = 'PENDING', claim_token = NULL, claimed_at = NULL, lease_until = NULL " +
+            "WHERE status = 'CLAIMED' AND tenant_id = #{tenantId} AND lease_until <= #{now}")
+    int reclaimExpiredLeases(@Param("tenantId") Long tenantId, @Param("now") Date now);
+
+    /**
      * 标记事件为已发送（id 唯一，无需租户参数）
      */
-    @Update("UPDATE outbox_event SET status = 'SENT', sent_time = NOW() WHERE id = #{id}")
+    @Update("UPDATE outbox_event SET status = 'SENT', sent_time = NOW(), " +
+            "claim_token = NULL, claimed_at = NULL, lease_until = NULL WHERE id = #{id}")
     int markSent(@Param("id") String id);
+
+    /**
+     * Marks a claimed event as sent only if the caller still owns the active claim token.
+     */
+    @Update("UPDATE outbox_event SET status = 'SENT', sent_time = NOW(), " +
+            "claim_token = NULL, claimed_at = NULL, lease_until = NULL " +
+            "WHERE id = #{id} AND status = 'CLAIMED' AND claim_token = #{claimToken}")
+    int markSentIfClaimed(@Param("id") String id, @Param("claimToken") String claimToken);
 
     /**
      * 标记事件为发送失败（id 唯一，无需租户参数）
      */
     @Update("UPDATE outbox_event SET status = 'FAILED', retry_count = retry_count + 1, " +
-            "next_attempt_at = #{nextAttempt} WHERE id = #{id}")
+            "next_attempt_at = #{nextAttempt}, claim_token = NULL, claimed_at = NULL, lease_until = NULL WHERE id = #{id}")
     int markFailed(@Param("id") String id, @Param("nextAttempt") Date nextAttempt);
+
+    /**
+     * Marks a claimed event as failed only if the caller still owns the active claim token.
+     */
+    @Update("UPDATE outbox_event SET status = 'FAILED', retry_count = retry_count + 1, " +
+            "next_attempt_at = #{nextAttempt}, claim_token = NULL, claimed_at = NULL, lease_until = NULL " +
+            "WHERE id = #{id} AND status = 'CLAIMED' AND claim_token = #{claimToken}")
+    int markFailedIfClaimed(@Param("id") String id,
+                           @Param("claimToken") String claimToken,
+                           @Param("nextAttempt") Date nextAttempt);
 
     /**
      * 统计指定状态的事件数量（跨租户监控）

@@ -11,12 +11,6 @@
     <name>backend-api</name>
     <description>backend-api</description>
 
-    <properties>
-        <java.version>21</java.version>
-        <dubbo.version>3.3.6</dubbo.version>
-        <protobuf.version>4.34.1</protobuf.version>
-    </properties>
-
     <dependencies>
         <dependency>
             <groupId>cn.flying</groupId>

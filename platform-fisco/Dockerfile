@@ -9,6 +9,10 @@ FROM maven:3.9-eclipse-temurin-21 AS build
 
 WORKDIR /workspace
 
+# Install shared BOM
+COPY platform-bom/ platform-bom/
+RUN mvn -f platform-bom/pom.xml install -N -q
+
 # Install shared interfaces
 COPY platform-api/ platform-api/
 RUN mvn -f platform-api/pom.xml clean install -DskipTests -q

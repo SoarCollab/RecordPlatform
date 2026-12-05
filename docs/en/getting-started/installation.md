@@ -90,16 +90,16 @@ cd platform-frontend && pnpm run dev
 
 ### Production Mode
 
-For production deployment with SkyWalking tracing:
+For production deployment with OpenTelemetry tracing:
 
 ```bash
-# Start all with SkyWalking
-./scripts/start.sh start all --skywalking --profile=prod
+# Start all with OpenTelemetry
+./scripts/start.sh start all --otel --profile=prod
 
 # Or individually
-./scripts/start.sh start storage --skywalking --profile=prod
-./scripts/start.sh start fisco --skywalking --profile=prod
-./scripts/start.sh start backend --skywalking --profile=prod
+./scripts/start.sh start storage --otel --profile=prod
+./scripts/start.sh start fisco --otel --profile=prod
+./scripts/start.sh start backend --otel --profile=prod
 ```
 
 ## Verify Installation

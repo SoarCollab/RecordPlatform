@@ -330,8 +330,8 @@ def refresh_catalog(project_root: Path, catalog: dict[str, Any]) -> dict[str, An
 
     for contract, identity in validated_contracts:
         source_paths = contract.get("sourcePaths")
-        if not isinstance(source_paths, list) or len(source_paths) < 2:
-            raise FingerprintError(f"{identity[0]} must declare both Solidity source copies")
+        if not isinstance(source_paths, list) or not source_paths:
+            raise FingerprintError(f"{identity[0]} must declare at least one Solidity source path")
         resolved_source_paths = [
             _resolve_catalog_path(project_root, source_path)
             for source_path in source_paths

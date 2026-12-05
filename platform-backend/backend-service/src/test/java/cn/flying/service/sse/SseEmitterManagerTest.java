@@ -4,8 +4,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.util.Collection;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -15,6 +20,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /**
  * Tests for SseEmitterManager.
@@ -412,6 +419,103 @@ class SseEmitterManagerTest {
             long after = System.currentTimeMillis();
 
             assertTrue(event.getTimestamp() >= before && event.getTimestamp() <= after);
+        }
+    }
+
+    @Nested
+    @DisplayName("Cluster Fan-out & Distributed Presence")
+    class ClusterFanout {
+
+        @Test
+        @DisplayName("should stay local-only when cluster switch is disabled")
+        void shouldStayLocalWhenClusterDisabled() {
+            StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+            SseEmitterManager disabledManager = new SseEmitterManager(redisTemplate, false);
+
+            disabledManager.createConnection(TENANT_1, USER_1, "conn-1");
+            disabledManager.sendToUser(TENANT_1, USER_1, SseEvent.of(SseEventType.NEW_MESSAGE, "hello"));
+            disabledManager.broadcastToTenant(TENANT_1, SseEvent.of(SseEventType.NEW_ANNOUNCEMENT, "all"));
+
+            assertTrue(disabledManager.isOnline(TENANT_1, USER_1));
+            assertEquals(1, disabledManager.getOnlineCount(TENANT_1));
+            verifyNoInteractions(redisTemplate);
+        }
+
+        @Test
+        @DisplayName("should ignore self-originated cluster messages and deliver peer messages locally")
+        void shouldDeduplicateSelfAndDeliverPeerMessages() {
+            StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+            @SuppressWarnings("unchecked")
+            ZSetOperations<String, String> zSetOps = mock(ZSetOperations.class);
+            when(redisTemplate.opsForZSet()).thenReturn(zSetOps);
+
+            SseEmitterManager clusterManager = new SseEmitterManager(redisTemplate, true);
+            SseEmitter emitter = clusterManager.createConnection(TENANT_1, USER_1, "conn-1");
+
+            // Self-originated message must be ignored
+            String selfMsg = String.format(
+                    "{\"originInstanceId\":\"%s\",\"tenantId\":1,\"scope\":\"USER\","
+                            + "\"targetUserId\":100,\"eventType\":\"new-message\",\"serializedPayload\":\"\\\"ignored\\\"\"}",
+                    clusterManager.getInstanceId());
+            clusterManager.handleClusterMessage(selfMsg);
+
+            // Peer-originated message must be delivered without re-publishing
+            String peerMsg = "{\"originInstanceId\":\"peer-node-1\",\"tenantId\":1,\"scope\":\"USER\","
+                    + "\"targetUserId\":100,\"eventType\":\"new-message\",\"serializedPayload\":\"\\\"from-peer\\\"\"}";
+            clusterManager.handleClusterMessage(peerMsg);
+
+            String rendered = readEarlyEvents(emitter);
+            assertFalse(rendered.contains("ignored"));
+            assertTrue(rendered.contains("from-peer"));
+            verify(redisTemplate, never()).convertAndSend(anyString(), anyString());
+
+            // Peer CLOSE_USER closes local connection
+            String closeMsg = "{\"originInstanceId\":\"peer-node-1\",\"tenantId\":1,\"scope\":\"CLOSE_USER\","
+                    + "\"targetUserId\":100}";
+            clusterManager.handleClusterMessage(closeMsg);
+            assertEquals(0, clusterManager.getUserConnectionCount(TENANT_1, USER_1));
+            assertEquals(Boolean.TRUE, ReflectionTestUtils.getField(emitter, "complete"));
+        }
+
+        @Test
+        @DisplayName("should merge remote ZSet presence and degrade cleanly when Redis fails")
+        void shouldResolveDistributedPresenceAndFallbackOnError() {
+            StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+            @SuppressWarnings("unchecked")
+            ZSetOperations<String, String> zSetOps = mock(ZSetOperations.class);
+            when(redisTemplate.opsForZSet()).thenReturn(zSetOps);
+            when(zSetOps.rangeByScore(eq("sse:online:tenant:1"), anyDouble(), anyDouble()))
+                    .thenReturn(Set.of("200:peer-a", "200:peer-b", "300:peer-c"));
+
+            SseEmitterManager clusterManager = new SseEmitterManager(redisTemplate, true);
+            clusterManager.createConnection(TENANT_1, USER_1, "conn-1");
+
+            assertTrue(clusterManager.isOnline(TENANT_1, USER_1));
+            assertTrue(clusterManager.isOnline(TENANT_1, USER_2));
+            assertTrue(clusterManager.isOnline(TENANT_1, 300L));
+            assertEquals(3, clusterManager.getOnlineCount(TENANT_1));
+
+            // Simulate Redis outage -> falls back to local online set
+            when(zSetOps.rangeByScore(eq("sse:online:tenant:1"), anyDouble(), anyDouble()))
+                    .thenThrow(new RuntimeException("Redis down"));
+            assertTrue(clusterManager.isOnline(TENANT_1, USER_1));
+            assertFalse(clusterManager.isOnline(TENANT_1, USER_2));
+            assertEquals(1, clusterManager.getOnlineCount(TENANT_1));
+        }
+
+        @SuppressWarnings("unchecked")
+        private String readEarlyEvents(SseEmitter emitter) {
+            Collection<ResponseBodyEmitter.DataWithMediaType> attempts =
+                    (Collection<ResponseBodyEmitter.DataWithMediaType>) ReflectionTestUtils.getField(
+                            emitter, "earlySendAttempts");
+            if (attempts == null) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder();
+            for (ResponseBodyEmitter.DataWithMediaType item : attempts) {
+                sb.append(item.getData());
+            }
+            return sb.toString();
         }
     }
 }

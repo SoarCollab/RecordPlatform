@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 
 
 CORE_WORKFLOWS = ("test.yml", "perf-smoke.yml", "docs.yml", "security-poc.yml", "docs-consistency.yml")
+BOM_POM = "platform-bom/pom.xml"
 SPRING_BOOT_POMS = (
     "platform-api/pom.xml",
     "platform-verifier/pom.xml",
@@ -70,6 +71,8 @@ FORBIDDEN_ENV_VARS = {
     "SECURITY_HTTP_REDIRECT_PORT",
     "NACOS_SERVER_ADDR",
     "SW_COLLECTOR",
+    "SW_AGENT_COLLECTOR_BACKEND_SERVICES",
+    "SW_AGENT_NAME",
 }
 
 DEPRECATED_ENV_ALLOWLIST: set[str] = set()
@@ -84,7 +87,6 @@ REQUIRED_DOC_VARS = {
     "DUBBO_STORAGE_PORT",
     "NACOS_HOST",
     "NACOS_PORT",
-    "SW_AGENT_COLLECTOR_BACKEND_SERVICES",
 }
 
 METHOD_ROUTE_PATTERN = re.compile(
@@ -646,8 +648,8 @@ def find_direct_child(element: ElementTree.Element, name: str) -> ElementTree.El
     return None
 
 
-def read_spring_boot_parent_version(pom_path: Path) -> tuple[str | None, str | None]:
-    """Read Spring Boot starter parent version from a Maven POM."""
+def read_parent_coords(pom_path: Path) -> tuple[tuple[str, str, str] | None, str | None]:
+    """Read (groupId, artifactId, version) of a POM's parent element."""
     try:
         project = ElementTree.parse(pom_path).getroot()
     except ElementTree.ParseError as error:
@@ -660,10 +662,33 @@ def read_spring_boot_parent_version(pom_path: Path) -> tuple[str | None, str | N
     group_id = direct_child_text(parent, "groupId")
     artifact_id = direct_child_text(parent, "artifactId")
     version = direct_child_text(parent, "version")
+    if not group_id or not artifact_id or not version:
+        return None, f"{pom_path} parent coordinates are incomplete"
+    return (group_id, artifact_id, version), None
+
+
+def read_pom_version(pom_path: Path) -> tuple[str | None, str | None]:
+    """Read the direct version declared by a POM."""
+    try:
+        project = ElementTree.parse(pom_path).getroot()
+    except ElementTree.ParseError as error:
+        return None, f"{pom_path} is not valid XML: {error}"
+
+    version = direct_child_text(project, "version")
+    if not version:
+        return None, f"{pom_path} does not declare project version"
+    return version, None
+
+
+def read_spring_boot_parent_version(pom_path: Path) -> tuple[str | None, str | None]:
+    """Read Spring Boot starter parent version from a Maven POM."""
+    coords, issue = read_parent_coords(pom_path)
+    if issue or coords is None:
+        return None, issue
+
+    group_id, artifact_id, version = coords
     if group_id != "org.springframework.boot" or artifact_id != "spring-boot-starter-parent":
         return None, f"{pom_path} parent is not spring-boot-starter-parent"
-    if version is None:
-        return None, f"{pom_path} does not declare Spring Boot parent version"
     return version, None
 
 
@@ -705,32 +730,41 @@ def read_package_json_versions(package_json_path: Path) -> dict[str, str]:
 
 def collect_runtime_versions(root: Path, result: CheckResult) -> RuntimeVersions | None:
     """Collect canonical runtime versions and append collection issues to result."""
-    spring_versions: dict[str, str] = {}
+    bom_path = root / BOM_POM
+    spring_boot_version, bom_issue = read_spring_boot_parent_version(bom_path)
+    if bom_issue:
+        result.issues.append(bom_issue)
+    bom_version, bom_version_issue = read_pom_version(bom_path)
+    if bom_version_issue:
+        result.issues.append(bom_version_issue)
+
     for rel_path in SPRING_BOOT_POMS:
         pom_path = root / rel_path
-        version, issue = read_spring_boot_parent_version(pom_path)
+        coords, issue = read_parent_coords(pom_path)
         if issue:
             result.issues.append(issue)
             continue
-        if version:
-            spring_versions[rel_path] = version
-
-    unique_spring_versions = sorted(set(spring_versions.values()))
-    if len(unique_spring_versions) != 1:
-        details = ", ".join(f"{path}={version}" for path, version in sorted(spring_versions.items()))
-        result.issues.append(f"Spring Boot parent version mismatch: {details}")
-        return None
+        assert coords is not None
+        group_id, artifact_id, parent_version = coords
+        if group_id != "cn.flying" or artifact_id != "platform-bom":
+            result.issues.append(f"{rel_path} parent is not cn.flying:platform-bom")
+            continue
+        if bom_version is not None and parent_version != bom_version:
+            result.issues.append(
+                f"{rel_path} platform-bom parent version mismatch: "
+                f"expected={bom_version}, actual={parent_version}"
+            )
 
     frontend_versions = read_package_json_versions(root / "platform-frontend/package.json")
     missing_frontend = [key for key in ("svelte", "sveltekit", "vite", "tailwind") if key not in frontend_versions]
     for missing in missing_frontend:
         result.issues.append(f"Missing frontend dependency version in package.json: {missing}")
 
-    if not spring_versions or missing_frontend:
+    if spring_boot_version is None or result.issues or missing_frontend:
         return None
 
     return RuntimeVersions(
-        spring_boot=unique_spring_versions[0],
+        spring_boot=spring_boot_version,
         svelte=frontend_versions["svelte"],
         sveltekit=frontend_versions["sveltekit"],
         vite=frontend_versions["vite"],

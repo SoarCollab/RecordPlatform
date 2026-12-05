@@ -11,7 +11,6 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.skywalking.apm.toolkit.trace.TraceContext;
 import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -411,14 +410,10 @@ public class GlobalExceptionHandler {
     }
 
     private String currentTraceId() {
-        try {
-            String swTraceId = TraceContext.traceId();
-            if (!"N/A".equalsIgnoreCase(swTraceId) && !swTraceId.isEmpty()) {
-                return swTraceId;
-            }
-        } catch (Throwable ignored) {
-            // SkyWalking agent/toolkit not present
+        String traceId = MDC.get("traceId");
+        if (traceId != null && !traceId.isEmpty()) {
+            return traceId;
         }
-        return MDC.get("traceId");
+        return MDC.get("trace_id");
     }
 }

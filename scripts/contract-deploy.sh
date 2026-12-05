@@ -215,7 +215,7 @@ set -e
 # ==============================================================================
 # Paths
 # ==============================================================================
-CONTRACT_SRC_DIR="$PROJECT_ROOT/platform-fisco/contract"
+CONTRACT_SRC_DIR="$PROJECT_ROOT/platform-fisco/src/main/contracts"
 ABI_DEST_DIR="$PROJECT_ROOT/platform-fisco/src/main/resources/abi"
 BIN_DEST_DIR="$PROJECT_ROOT/platform-fisco/src/main/resources/bin"
 FINGERPRINT_TOOL="$PROJECT_ROOT/tools/contracts/contract_fingerprint.py"
@@ -654,7 +654,7 @@ fi
 # 1f. Source contracts exist
 for sol in Storage.sol Sharing.sol; do
     if [ -f "$CONTRACT_SRC_DIR/$sol" ]; then
-        ok "Source contract found: platform-fisco/contract/$sol"
+        ok "Source contract found: platform-fisco/src/main/contracts/$sol"
     else
         fail "Source contract missing: $CONTRACT_SRC_DIR/$sol"
     fi

@@ -124,15 +124,14 @@ BSN Besu 原始交易按规范化 signer，以节点 `PENDING` nonce 和本地�
 | `KNIFE4J_USERNAME` | Knife4j/Swagger UI 用户名 | 必填，无默认值 |
 | `KNIFE4J_PASSWORD` | Knife4j/Swagger UI 密码 | 必填，无默认值 |
 
-### APM 配置（可选）
+### 遥测配置（可选）
 
-SkyWalking 分布式追踪集成：
+OpenTelemetry Java Agent 分布式追踪与指标集成（详见[监控指南](../deployment/monitoring.md)）：
 
 | 变量 | 说明 | 默认值 |
 |------|------|--------|
-| `SW_AGENT_COLLECTOR_BACKEND_SERVICES` | SkyWalking OAP 收集器 | localhost:11800 |
-| `SW_AGENT_NAME` | SkyWalking 中的服务名 | record-platform |
-| `SW_JDBC_TRACE_SQL_PARAMETERS` | 追踪 SQL 参数 | true |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | OTLP 传输协议 | grpc |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP Collector 端点 | http://localhost:4317 |
 
 ## Profile 配置
 

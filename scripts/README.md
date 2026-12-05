@@ -10,7 +10,7 @@ RecordPlatform 服务管理脚本使用说明。
 │   ├── start.sh               # 服务管理脚本
 │   └── env.sh                 # 环境配置
 ├── jars/                       # JAR 包
-├── agent/                      # SkyWalking Agent
+├── agent/otel/                 # OpenTelemetry Java Agent
 ├── log/                        # 日志目录
 └── .env                        # 环境变量
 ```
@@ -41,18 +41,18 @@ RecordPlatform 服务管理脚本使用说明。
 
 ### 选项
 
-| 选项            | 说明            |
-| --------------- | --------------- |
-| `--skywalking`  | 启用 SkyWalking |
+| 选项            | 说明                 |
+| --------------- | -------------------- |
+| `--otel`        | 启用 OpenTelemetry   |
 | `--foreground`  | 前台运行（仅对单服务 start 有效） |
-| `--profile=xxx` | Spring Profile  |
-| `--profile xxx` | Spring Profile  |
+| `--profile=xxx` | Spring Profile       |
+| `--profile xxx` | Spring Profile       |
 
 ## 3. 使用示例
 
 ```bash
-# 启动全部服务（带 SkyWalking）
-./start.sh start all --skywalking
+# 启动全部服务（带 OpenTelemetry）
+./start.sh start all --otel
 
 # 停止全部服务
 ./start.sh stop
@@ -80,7 +80,7 @@ DUBBO_FISCO_PORT=8091
 DUBBO_STORAGE_PORT=8092
 NACOS_HOST=127.0.0.1
 NACOS_PORT=8848
-SW_AGENT_COLLECTOR_BACKEND_SERVICES=127.0.0.1:11800
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
 ```
 
 ## 5. 日志文件

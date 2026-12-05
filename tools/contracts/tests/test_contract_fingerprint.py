@@ -192,7 +192,7 @@ class ContractFingerprintTest(unittest.TestCase):
                 verify_catalog(root, catalog_path)
 
     def test_source_copy_drift_is_rejected_during_refresh(self) -> None:
-        """部署源与运行时源不一致时不得生成新的 catalog。"""
+        """多路径声明的源码内容不一致时不得生成新的 catalog。"""
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             self._write_artifacts(root)
@@ -200,9 +200,14 @@ class ContractFingerprintTest(unittest.TestCase):
                 "contract Sharing { function changed() external {} }\n",
                 encoding="utf-8",
             )
+            catalog = self._catalog_template()
+            catalog["contracts"][0]["sourcePaths"] = [
+                "contract/Sharing.sol",
+                "runtime/Sharing.sol",
+            ]
 
             with self.assertRaisesRegex(FingerprintError, "source copies drift"):
-                refresh_catalog(root, self._catalog_template())
+                refresh_catalog(root, catalog)
 
     def test_duplicate_source_paths_are_rejected(self) -> None:
         """同一路径不得伪装成两份独立 Solidity 源码。"""
@@ -377,7 +382,6 @@ class ContractFingerprintTest(unittest.TestCase):
             "effectiveAt": "2020-01-01T00:00:00Z",
             "upgradeStrategy": "REDEPLOY_ADDRESS",
             "sourcePaths": [
-                f"contract/{contract_name}.sol",
                 f"runtime/{contract_name}.sol",
             ],
             "sourceSha256": "sha256:" + "0" * 64,

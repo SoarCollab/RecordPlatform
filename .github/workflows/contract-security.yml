@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/contract-security.yml'
-      - 'platform-fisco/contract/**/*.sol'
       - 'platform-fisco/src/main/contracts/**/*.sol'
       - 'platform-fisco/src/main/resources/abi/**'
       - 'platform-fisco/src/main/resources/bin/**'
@@ -52,7 +51,7 @@ jobs:
             output="$RUNNER_TEMP/artifacts-$variant"
             mkdir -p "$output"
             (
-              cd platform-fisco/contract
+              cd platform-fisco/src/main/contracts
               python3 "$provision_tool" \
                 --cache-dir "$RUNNER_TEMP/fisco-solc" run --variant "$variant" -- \
                 --base-path . \
@@ -152,7 +151,7 @@ jobs:
           import sys
           from pathlib import Path
 
-          contract_root = Path("platform-fisco/contract")
+          contract_root = Path("platform-fisco/src/main/contracts")
           result_dir = Path("slither-results")
           contracts = sorted(contract_root.rglob("*.sol"))
           manifest = {

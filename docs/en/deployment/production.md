@@ -29,10 +29,10 @@ RecordPlatform provides ready-to-use scripts in the `scripts/` directory.
 ### Start All Services (Production)
 
 ```bash
-./scripts/start.sh start all --skywalking --profile=prod
+./scripts/start.sh start all --otel --profile=prod
 ```
 
-This starts services in the correct order with SkyWalking agent attached.
+This starts services in the correct order with OpenTelemetry Java Agent attached.
 
 ### Production key wrapping
 
@@ -49,12 +49,12 @@ Redis must use production authentication, transport protection, least privilege,
 ### Start Individual Service
 
 ```bash
-./scripts/start.sh start <service> --skywalking --profile=prod
+./scripts/start.sh start <service> --otel --profile=prod
 
 # Examples
-./scripts/start.sh start storage --skywalking --profile=prod
-./scripts/start.sh start fisco --skywalking --profile=prod
-./scripts/start.sh start backend --skywalking --profile=prod
+./scripts/start.sh start storage --otel --profile=prod
+./scripts/start.sh start fisco --otel --profile=prod
+./scripts/start.sh start backend --otel --profile=prod
 ```
 
 ### Stop All Services

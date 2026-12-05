@@ -6,62 +6,60 @@
   "contracts": [
     {
       "contractName": "Sharing",
-      "semanticVersion": "2.0.0",
+      "semanticVersion": "2.1.0",
       "status": "ACTIVE",
-      "effectiveAt": "2026-07-13T00:00:00Z",
+      "effectiveAt": "2026-12-05T00:00:00Z",
       "upgradeStrategy": "REDEPLOY_ADDRESS",
       "sourcePaths": [
-        "platform-fisco/contract/Sharing.sol",
         "platform-fisco/src/main/contracts/Sharing.sol"
       ],
-      "sourceSha256": "sha256:902bb69845b56fa846191ea71c6159fa6b3b02c37d111b908ff33aa3501bcbbd",
+      "sourceSha256": "sha256:51b18cd21fe68934fe98888f786f88a1d30a7f7ffef9e4a90d08da0f3cb69b5d",
       "abiPath": "platform-fisco/src/main/resources/abi/Sharing.abi",
-      "abiSha256": "sha256:ceab3800ebf3303970fccbdf885adf51e5bdfe2b320ea1c08328744891502f20",
+      "abiSha256": "sha256:378e512dc1f570064f259a1ab755727158e7b578641f520b72c9db7e076348a4",
       "creationBytecodePaths": {
         "ecc": "platform-fisco/src/main/resources/bin/ecc/Sharing.bin",
         "sm": "platform-fisco/src/main/resources/bin/sm/Sharing.bin"
       },
       "creationBytecodeSha256": {
-        "ecc": "sha256:15ff448c9bd852895c990dd43fbb259b7cd840078da1159b3a5197cf4380c470",
-        "sm": "sha256:9a3a297c9a8f207e3a7b50b53cb14463877d8f6ae0f1fc9721ebf59e0d139805"
+        "ecc": "sha256:cba04490d3482ba2478ab1f9457c11793bcb08560892c23c5dd6222a0ee564d0",
+        "sm": "sha256:aade997521ec4848133e0226591fe6a32b8829a51c5a1c3a9a3e2cfe8e8862f9"
       },
       "runtimeBytecodePaths": {
         "ecc": "platform-fisco/src/main/resources/bin/runtime/ecc/Sharing.bin",
         "sm": "platform-fisco/src/main/resources/bin/runtime/sm/Sharing.bin"
       },
       "runtimeBytecodeSha256": {
-        "ecc": "sha256:1d3ab92fcecd2984920b195bcf432e4ccf446a4ec33c1c092da1581c19a5dc41",
-        "sm": "sha256:f7b34ec938cf5619b8fa500b9931997013e8dc6e36bad05181e9d6bd86b4db55"
+        "ecc": "sha256:628c6eb3af21338bdda6a690aa4ec33c7ff334579dbfe586d2c4ccf19c5a95b9",
+        "sm": "sha256:ace7799df129cb258673779513972f0fe456d96e95abdaa8d783018a322dbaaf"
       }
     },
     {
       "contractName": "Storage",
-      "semanticVersion": "1.0.0",
+      "semanticVersion": "2.0.0",
       "status": "ACTIVE",
-      "effectiveAt": "2026-07-13T00:00:00Z",
+      "effectiveAt": "2026-12-05T00:00:00Z",
       "upgradeStrategy": "REDEPLOY_ADDRESS",
       "sourcePaths": [
-        "platform-fisco/contract/Storage.sol",
         "platform-fisco/src/main/contracts/Storage.sol"
       ],
-      "sourceSha256": "sha256:e38c55a39ce33d9ae9a39745ada76b8acae9ae3d23d57a1f21eb5d40e3733246",
+      "sourceSha256": "sha256:322baf842d3462384213a42d488c97a16d6e978052b2c298ba92d7b3dcdf162f",
       "abiPath": "platform-fisco/src/main/resources/abi/Storage.abi",
-      "abiSha256": "sha256:f62e5ade6b39d589ddcf2e53b15f0afb1cfb6550257ec468e9dff9cbe23cedf4",
+      "abiSha256": "sha256:7f9f4ad0e7dc515409d229eb6ad0e4a8e0311dde195cd889c33a2d3590be0489",
       "creationBytecodePaths": {
         "ecc": "platform-fisco/src/main/resources/bin/ecc/Storage.bin",
         "sm": "platform-fisco/src/main/resources/bin/sm/Storage.bin"
       },
       "creationBytecodeSha256": {
-        "ecc": "sha256:6f48980a86c9b63345eeb3413351145c5da4510d188e1231a17a85ee5ad48ec8",
-        "sm": "sha256:86014b1ffa14fecdd9376b4c10385395e81f19be69a7d340c494a28b6b552275"
+        "ecc": "sha256:9384d10f6b3871ec2aacdec6718f680cb7797bff871f40a7230c6495019a7bf3",
+        "sm": "sha256:4c01850331cac4d2d7388e5a6c697d03328a6eb9648f28510ee2a2a80e3b1189"
       },
       "runtimeBytecodePaths": {
         "ecc": "platform-fisco/src/main/resources/bin/runtime/ecc/Storage.bin",
         "sm": "platform-fisco/src/main/resources/bin/runtime/sm/Storage.bin"
       },
       "runtimeBytecodeSha256": {
-        "ecc": "sha256:9b77467916b58921f0577ec173539144a91a4e10103cd6191ff331f03fa10204",
-        "sm": "sha256:b15d1d1f223f031fc9c34640ca97960adda1b80aafe97562a7f5dfe9b48e6620"
+        "ecc": "sha256:b6aece656f5eec3aee67e4ce2a17734ebc997747ce5d60acb531297db89eb39a",
+        "sm": "sha256:0802409208ca8073a2c3d8f3b7d7cd049771d362696ec5b8fb42c9610496babf"
       }
     }
   ]

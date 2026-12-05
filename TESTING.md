@@ -2,17 +2,17 @@
 
 本项目采用"单元测试优先 + 少量高价值集成测试"的策略，目标是在 CI 中尽早发现回归，同时保持本地开发的执行成本足够低。
 
-## 当前测试文件快照（386 files）
+## 当前测试文件快照（390 files）
 
-> 2026-09-08 按 canonical source tree 中的 `*Test.java` / `*IT.java` / `*.test.ts` / `*.spec.ts` / `test_*.py` / `*_test.py` 统计。该数字是文件快照，不等同 test case 数；以下长表只说明代表性覆盖。`tools/docs/check_consistency.py --check-evidence` 会从 exact tree 重新计算并核对本表。
+> 2026-12-05 按 canonical source tree 中的 `*Test.java` / `*IT.java` / `*.test.ts` / `*.spec.ts` / `test_*.py` / `*_test.py` 统计。该数字是文件快照，不等同 test case 数；以下长表只说明代表性覆盖。`tools/docs/check_consistency.py --check-evidence` 会从 exact tree 重新计算并核对本表。
 
 | Component | Test files |
 | --- | ---: |
 | `platform-backend/backend-common` | 15 |
 | `platform-backend/backend-api` | 1 |
-| `platform-backend/backend-service` | 111 |
-| `platform-backend/backend-web` | 122 |
-| `platform-backend` | 249 |
+| `platform-backend/backend-service` | 113 |
+| `platform-backend/backend-web` | 124 |
+| `platform-backend` | 253 |
 | `platform-storage` | 28 |
 | `platform-frontend` | 65 |
 | `platform-verifier` | 15 |
@@ -22,7 +22,7 @@
 | `tools/contracts` | 4 |
 | `tools/docs` | 1 |
 | `tools` | 12 |
-| `total` | 386 |
+| `total` | 390 |
 
 ### 后端单元测试（backend-common，代表性测试类）
 

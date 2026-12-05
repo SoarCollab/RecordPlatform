@@ -92,6 +92,21 @@ spring:
 record-platform:
   rpc:
     blockchain-token: ${BLOCKCHAIN_RPC_TOKEN}
+  outbox:
+    claim-enabled: true
+    lease-seconds: 60
+  cluster-messaging:
+    enabled: true
+  sse:
+    cluster:
+      enabled: true
+      channel-prefix: "sse:tenant:"
+      presence-key-prefix: "sse:online:tenant:"
+      presence-ttl-seconds: 90
+  cache:
+    cluster-invalidation:
+      enabled: true
+      channel: "cache:evict"
 
 # Platform identity is opt-in until V1.21.0 is migrated and bootstrap is complete.
 security:

@@ -10,6 +10,15 @@ import org.springframework.amqp.AmqpException;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -180,6 +189,86 @@ class OutboxPublisherIT extends FaultInjectionBaseIT {
         assertNotNull(updated2);
         assertEquals(OutboxEvent.STATUS_SENT, updated2.getStatus(),
                 "租户 2 的事件应被处理并标记为 SENT");
+    }
+
+    // ──────────────────────────── Test 6 ────────────────────────────
+
+    /**
+     * Two concurrent publisher calls racing over 20 PENDING events must deliver each event
+     * strictly once without duplicate RabbitMQ sends.
+     */
+    @Test
+    void publishPendingEvents_concurrentPublishers_deliverEachEventExactlyOnce() throws Exception {
+        int eventCount = 20;
+        List<String> eventIds = new java.util.ArrayList<>(eventCount);
+        for (int i = 0; i < eventCount; i++) {
+            OutboxEvent event = insertTestOutboxEvent("file.stored", 300L + i, 0);
+            eventIds.add(event.getId());
+        }
+
+        Map<String, AtomicInteger> sendCounts = new ConcurrentHashMap<>();
+        Mockito.doAnswer(invocation -> {
+            org.springframework.amqp.core.Message message = invocation.getArgument(2);
+            String messageId = message.getMessageProperties().getMessageId();
+            sendCounts.computeIfAbsent(messageId, ignored -> new AtomicInteger(0)).incrementAndGet();
+            Thread.sleep(15);
+            return null;
+        }).when(rabbitTemplate).send(anyString(), anyString(), any());
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<?> f1 = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                outboxPublisher.publishPendingEvents();
+                return null;
+            });
+            Future<?> f2 = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                outboxPublisher.publishPendingEvents();
+                return null;
+            });
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            f1.get(30, TimeUnit.SECONDS);
+            f2.get(30, TimeUnit.SECONDS);
+        }
+
+        assertEquals(eventCount, sendCounts.size(), "All 20 events should be sent");
+        for (String id : eventIds) {
+            assertEquals(1, sendCounts.get(id).get(), "Event must be delivered strictly once: " + id);
+            OutboxEvent updated = outboxMapper.selectById(id);
+            assertNotNull(updated);
+            assertEquals(OutboxEvent.STATUS_SENT, updated.getStatus());
+            assertNull(updated.getClaimToken());
+            assertNull(updated.getLeaseUntil());
+        }
+    }
+
+    // ──────────────────────────── Test 7 ────────────────────────────
+
+    /**
+     * An expired CLAIMED lease left behind by a crashed node is reclaimed and published.
+     */
+    @Test
+    void publishPendingEvents_expiredClaimedLease_reclaimsAndDelivers() {
+        OutboxEvent stuck = insertTestOutboxEvent("file.stored", 400L, 0);
+        stuck.setStatus(OutboxEvent.STATUS_CLAIMED)
+                .setClaimToken("crashed-node:dead-token")
+                .setClaimedAt(new Date(System.currentTimeMillis() - 120_000L))
+                .setLeaseUntil(new Date(System.currentTimeMillis() - 5_000L));
+        outboxMapper.updateById(stuck);
+
+        outboxPublisher.publishPendingEvents();
+
+        OutboxEvent updated = outboxMapper.selectById(stuck.getId());
+        assertNotNull(updated);
+        assertEquals(OutboxEvent.STATUS_SENT, updated.getStatus(),
+                "Expired lease event should be reclaimed and sent");
+        assertNull(updated.getClaimToken());
+        assertNull(updated.getLeaseUntil());
     }
 
     // ──────────────────────────── helpers ────────────────────────────

@@ -3,39 +3,19 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
-        <relativePath/> <!-- lookup parent from repository -->
+        <groupId>cn.flying</groupId>
+        <artifactId>platform-bom</artifactId>
+        <version>0.0.2-SNAPSHOT</version>
+        <relativePath>../platform-bom/pom.xml</relativePath>
     </parent>
-    <groupId>cn.flying</groupId>
     <artifactId>platform-storage</artifactId>
-    <version>0.0.2-SNAPSHOT</version>
     <name>platform-storage</name>
     <description>S3-compatible distributed storage service</description>
     <properties>
-        <java.version>21</java.version>
-        <dubbo.version>3.3.7</dubbo.version>
-        <protobuf.version>4.36.2</protobuf.version>
         <!-- 保持在 2.44.x：2.57 起 storage 的 MinIO/Toxiproxy 故障矩阵出现
              「Client disconnected before response was ready」(499) 回归，
              需要独立环境定位后再升。该版本不涉及任何 CVE。 -->
         <aws.sdk.version>2.44.4</aws.sdk.version>
-        <hutool.version>5.8.48</hutool.version>
-        <redisson.version>4.8.0</redisson.version>
-        <spring-cloud-alibaba-dependencies.version>2025.1.0.0</spring-cloud-alibaba-dependencies.version>
-        <!-- Spring Cloud 官方 BOM 必须先于 SCA 导入：SCA 2025.1.0.0 携带的 Cloud 5.0.0 只兼容 Boot 4.0.x -->
-        <spring-cloud.version>2025.1.4</spring-cloud.version>
-        <logstash.logback.version>9.0</logstash.logback.version>
-        <skywalking.toolkit.version>9.6.0</skywalking.toolkit.version>
-        <netty.version>4.2.17.Final</netty.version>
-        <log4j2.version>2.25.5</log4j2.version>
-        <httpclient5.version>5.6.3</httpclient5.version>
-        <httpcore5.version>5.4.3</httpcore5.version>
-        <testcontainers.version>2.0.5</testcontainers.version>
-        <commons-compress.version>1.28.0</commons-compress.version>
-        <commons-lang3.version>3.20.0</commons-lang3.version>
-        <maven-failsafe-plugin.version>3.5.5</maven-failsafe-plugin.version>
     </properties>
     <dependencies>
         <dependency>
@@ -57,14 +37,6 @@
         <dependency>
             <groupId>net.logstash.logback</groupId>
             <artifactId>logstash-logback-encoder</artifactId>
-            <version>${logstash.logback.version}</version>
-        </dependency>
-
-        <!-- SkyWalking Logback integration -->
-        <dependency>
-            <groupId>org.apache.skywalking</groupId>
-            <artifactId>apm-toolkit-logback-1.x</artifactId>
-            <version>${skywalking.toolkit.version}</version>
         </dependency>
 
         <dependency>
@@ -197,6 +169,7 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- Spring Cloud BOM must be imported before Spring Cloud Alibaba BOM -->
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
                 <artifactId>spring-cloud-dependencies</artifactId>
@@ -207,7 +180,7 @@
             <dependency>
                 <groupId>com.alibaba.cloud</groupId>
                 <artifactId>spring-cloud-alibaba-dependencies</artifactId>
-                <version>${spring-cloud-alibaba-dependencies.version}</version> <!-- Ensure compatibility with your Spring Boot version -->
+                <version>${spring-cloud-alibaba-dependencies.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -221,39 +194,6 @@
                 <groupId>tools.jackson.core</groupId>
                 <artifactId>jackson-databind</artifactId>
                 <version>3.1.5</version>
-            </dependency>
-            <dependency>
-                <groupId>io.netty</groupId>
-                <artifactId>netty-bom</artifactId>
-                <version>${netty.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <dependency>
-                <groupId>org.testcontainers</groupId>
-                <artifactId>testcontainers-bom</artifactId>
-                <version>${testcontainers.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <!-- Keep transitive test components on repository-approved versions. -->
-            <dependency>
-                <groupId>org.apache.commons</groupId>
-                <artifactId>commons-compress</artifactId>
-                <version>${commons-compress.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.apache.commons</groupId>
-                <artifactId>commons-lang3</artifactId>
-                <version>${commons-lang3.version}</version>
-            </dependency>
-            <!-- Override Bouncy Castle to fix CVE-2026-5598 (Covert Timing Channel)
-                 Note: Project does not use Bouncy Castle directly or FrodoEngine.
-                 Upgrading as a precaution. -->
-            <dependency>
-                <groupId>org.bouncycastle</groupId>
-                <artifactId>bcprov-jdk18on</artifactId>
-                <version>1.86</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -280,7 +220,6 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-enforcer-plugin</artifactId>
-                <version>3.6.2</version>
                 <executions>
                     <execution>
                         <id>enforce-java-21</id>
@@ -320,7 +259,6 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-failsafe-plugin</artifactId>
-                        <version>${maven-failsafe-plugin.version}</version>
                         <configuration>
                             <includes>
                                 <include>**/*IT.java</include>
@@ -374,7 +312,6 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-failsafe-plugin</artifactId>
-                        <version>${maven-failsafe-plugin.version}</version>
                         <configuration>
                             <includes>
                                 <include>**/DirectUploadConstrainedHeapIT.java</include>

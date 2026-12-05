@@ -15,7 +15,6 @@
 #   backend   后端服务
 #
 # 选项:
-#   --skywalking    启用 SkyWalking 链路追踪
 #   --otel          启用 OpenTelemetry 链路追踪
 #   --foreground    前台运行 (仅对单服务 start 有效)
 #   --profile=xxx   指定 Spring Profile (默认 prod)
@@ -54,19 +53,14 @@ get_service_name() {
     esac
 }
 
-# 获取链路追踪服务名。
-get_sw_name() {
+# 获取 OpenTelemetry 服务名。
+get_otel_name() {
     case "$1" in
         storage) echo "record-platform-storage" ;;
         fisco) echo "record-platform-fisco" ;;
         backend) echo "record-platform-web" ;;
         *) echo "$1" ;;
     esac
-}
-
-# 获取 OpenTelemetry 服务名。
-get_otel_name() {
-    get_sw_name "$1"
 }
 
 # 获取服务健康检查端口。
@@ -152,7 +146,6 @@ show_help() {
     echo "  backend   后端服务"
     echo ""
     echo "选项:"
-    echo "  --skywalking    启用 SkyWalking 链路追踪"
     echo "  --otel          启用 OpenTelemetry 链路追踪"
     echo "  --foreground    前台运行 (仅对单服务 start 有效)"
     echo "  --profile=xxx   Spring Profile (默认 prod)"
@@ -164,7 +157,6 @@ show_help() {
     echo "  $0 restart backend          # 重启后端服务"
     echo "  $0 stop all                 # 停止全部服务"
     echo "  $0 status                   # 查看所有服务状态"
-    echo "  $0 start --skywalking       # 启用 SkyWalking 启动"
     echo "  $0 start --otel             # 启用 OpenTelemetry 启动"
 }
 
@@ -179,7 +171,6 @@ fi
 # ================================
 COMMAND=""
 SERVICES=()
-ENABLE_SKYWALKING=false
 ENABLE_OTEL=false
 FOREGROUND=false
 HAS_ALL_SERVICE=false
@@ -220,10 +211,6 @@ while [ $# -gt 0 ]; do
             add_service "$1"
             shift
             ;;
-        --skywalking)
-            ENABLE_SKYWALKING=true
-            shift
-            ;;
         --otel)
             ENABLE_OTEL=true
             shift
@@ -259,12 +246,6 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
-
-# 互斥检查: SkyWalking 和 OTel 不能同时启用
-if [ "$ENABLE_SKYWALKING" = true ] && [ "$ENABLE_OTEL" = true ]; then
-    echo "错误: --skywalking 和 --otel 不能同时启用（双 agent 会导致冲突）"
-    exit 1
-fi
 
 # 验证命令是否已指定
 if [ -z "$COMMAND" ]; then
@@ -451,8 +432,6 @@ start_service() {
     jar_path=$(get_service_jar "$svc")
     local name
     name=$(get_service_name "$svc")
-    local sw_name
-    sw_name=$(get_sw_name "$svc")
     local port
     port=$(get_service_port "$svc")
 
@@ -473,17 +452,6 @@ start_service() {
     fi
 
     local java_opts="$COMMON_JVM_OPTS"
-
-    if [ "$ENABLE_SKYWALKING" = true ]; then
-        local sw_opts
-        sw_opts=$(get_skywalking_opts "$sw_name" "$(hostname -s)")
-        if [ -n "$sw_opts" ]; then
-            java_opts="$java_opts $sw_opts"
-            echo "  SkyWalking: 已启用"
-        else
-            echo "  SkyWalking: Agent 未找到"
-        fi
-    fi
 
     if [ "$ENABLE_OTEL" = true ]; then
         local otel_name

@@ -1,6 +1,9 @@
 package cn.flying.config;
 
+import cn.flying.service.cache.ClusterAwareCacheManager;
+import cn.flying.service.cache.ClusterCacheInvalidator;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
@@ -13,7 +16,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * 缓存配置 - CQRS 读模型优化
  * <p>
- * 使用 Caffeine 作为本地缓存（L1 Cache），为 CQRS Query 操作提供高性能读取。
+ * 使用 Caffeine 作为本地缓存（L1 Cache），为 CQRS Query 操作提供高性能读取，
+ * 并通过 {@link ClusterCacheInvalidator} 广播跨节点驱逐通知。
  * </p>
  *
  * <h3>缓存分类</h3>
@@ -44,8 +48,28 @@ public class CacheConfiguration {
     public static final String CACHE_FILE_LIST = "fileList";
     public static final String CACHE_TRANSACTION = "transaction";
 
-    @Bean
+    /**
+     * Builds the standalone Caffeine cache manager (retained for direct unit tests).
+     */
     public CacheManager cacheManager() {
+        return createCaffeineCacheManager();
+    }
+
+    /**
+     * Builds the production CacheManager wrapped with Redis cluster invalidation when available.
+     */
+    @Bean
+    public CacheManager cacheManager(ObjectProvider<ClusterCacheInvalidator> invalidatorProvider) {
+        CaffeineCacheManager localManager = createCaffeineCacheManager();
+        ClusterCacheInvalidator invalidator = invalidatorProvider.getIfAvailable();
+        if (invalidator == null) {
+            return localManager;
+        }
+        invalidator.bindLocalCacheManager(localManager);
+        return new ClusterAwareCacheManager(localManager, invalidator);
+    }
+
+    private CaffeineCacheManager createCaffeineCacheManager() {
         CaffeineCacheManager manager = new CaffeineCacheManager();
         manager.setCaffeine(Caffeine.newBuilder()
                 .expireAfterWrite(30, TimeUnit.MINUTES)

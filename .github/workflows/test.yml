@@ -33,6 +33,7 @@ jobs:
         with:
           filters: |
             backend:
+              - 'platform-bom/**'
               - 'platform-api/**'
               - 'platform-verifier/**'
               - 'platform-backend/**'
@@ -42,6 +43,7 @@ jobs:
               - 'pom.xml'
               - '.github/workflows/**'
             contract:
+              - 'platform-bom/**'
               - 'platform-api/**'
               - 'platform-verifier/**'
               - 'platform-backend/**'
@@ -65,6 +67,7 @@ jobs:
               - 'scripts/*.md'
               - 'tools/k6/README.md'
               - 'tools/docs/**'
+              - 'platform-bom/pom.xml'
               - 'platform-api/pom.xml'
               - 'platform-verifier/**'
               - 'platform-backend/pom.xml'
@@ -84,6 +87,7 @@ jobs:
               - '.github/workflows/docs-consistency.yml'
               - '.github/workflows/test.yml'
             build:
+              - 'platform-bom/**'
               - 'platform-api/**'
               - 'platform-verifier/**'
               - 'platform-backend/**'
@@ -117,6 +121,9 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
           cache: 'maven'
+
+      - name: Install platform-bom
+        run: mvn -f platform-bom/pom.xml install -N -q
 
       - name: Test and Install platform-api
         run: mvn -f platform-api/pom.xml clean install -q
@@ -979,6 +986,7 @@ jobs:
 
       - name: Install OpenAPI contract dependencies
         run: |
+          mvn -f platform-bom/pom.xml install -N -q
           mvn -f platform-api/pom.xml clean install -DskipTests -q
           mvn -f platform-verifier/pom.xml -pl sdk -am clean install -DskipTests -q
 
@@ -1235,6 +1243,7 @@ jobs:
 
       - name: Build Backend
         run: |
+          mvn -f platform-bom/pom.xml install -N -q
           mvn -f platform-api/pom.xml clean install -DskipTests -q
           mvn -f platform-verifier/pom.xml clean install -q
           mvn -f platform-backend/pom.xml clean package -DskipTests -q

@@ -11,6 +11,7 @@ RecordPlatform 技术架构文档。
 - [区块链集成](blockchain-integration) - 智能合约、多链适配器
 - [安全机制](security) - 认证、授权、加密
 - [文件版本链](file-version-chain) - 版本链模型、API、上传集成
+- [代码演进指南](code-evolution) - 架构现状诊断、主流方案对标与分阶段演进蓝图
 
 ## 架构原则
 

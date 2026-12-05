@@ -57,40 +57,6 @@ export QOS_STORAGE_PORT="${QOS_STORAGE_PORT:-22332}"
 export QOS_FISCO_PORT="${QOS_FISCO_PORT:-22331}"
 
 # ================================
-# SkyWalking 配置
-# ================================
-export SW_AGENT_HOME="${SW_AGENT_HOME:-$PROJECT_ROOT/agent}"
-export SW_AGENT_COLLECTOR_BACKEND_SERVICES="${SW_AGENT_COLLECTOR_BACKEND_SERVICES:-127.0.0.1:11800}"
-export SW_JDBC_TRACE_SQL_PARAMETERS="${SW_JDBC_TRACE_SQL_PARAMETERS:-false}"
-
-# 检查 SkyWalking Agent
-check_skywalking_agent() {
-    if [ -f "${SW_AGENT_HOME}/skywalking-agent.jar" ]; then
-        return 0
-    elif [ -f "/opt/skywalking-agent/skywalking-agent.jar" ]; then
-        export SW_AGENT_HOME="/opt/skywalking-agent"
-        return 0
-    else
-        return 1
-    fi
-}
-
-# 生成 SkyWalking JVM 选项
-get_skywalking_opts() {
-    local service_name=$1
-    local instance_name=$2
-    
-    if check_skywalking_agent; then
-        echo "-javaagent:${SW_AGENT_HOME}/skywalking-agent.jar \
-            -Dskywalking.agent.service_name=${service_name} \
-            -Dskywalking.agent.instance_name=${instance_name} \
-            -Dskywalking.collector.backend_service=${SW_AGENT_COLLECTOR_BACKEND_SERVICES}"
-    else
-        echo ""
-    fi
-}
-
-# ================================
 # OpenTelemetry 配置
 # ================================
 export OTEL_AGENT_HOME="${OTEL_AGENT_HOME:-$PROJECT_ROOT/agent/otel}"

@@ -3,56 +3,20 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
-        <relativePath/>
-        <!-- lookup parent from repository -->
+        <groupId>cn.flying</groupId>
+        <artifactId>platform-bom</artifactId>
+        <version>0.0.2-SNAPSHOT</version>
+        <relativePath>../platform-bom/pom.xml</relativePath>
     </parent>
-    <groupId>cn.flying</groupId>
     <artifactId>platform-backend</artifactId>
-    <version>0.0.2-SNAPSHOT</version>
     <name>RecordPlatform-backend</name>
     <description>存证平台后端服务</description>
     <properties>
-        <java.version>21</java.version>
-        <hutool.version>5.8.48</hutool.version>
-        <protobuf.version>4.36.2</protobuf.version>
         <mybatis-plus-bom.version>3.5.18</mybatis-plus-bom.version>
-        <testcontainers.version>2.0.5</testcontainers.version>
-        <jacoco.version>0.8.16</jacoco.version>
         <backend-web.line-coverage.minimum>0.40</backend-web.line-coverage.minimum>
         <backend-service.line-coverage.minimum>0.45</backend-service.line-coverage.minimum>
         <backend-common.line-coverage.minimum>0.40</backend-common.line-coverage.minimum>
-        <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
-        <!--
-            Keep commons-compress consistent on test/runtime classpath.
-            Testcontainers may pull an older commons-compress which can break Apache POI at runtime (NoSuchMethodError).
-         -->
-        <commons-compress.version>1.28.0</commons-compress.version>
-        <!--
-            Keep commons-io consistent on test/runtime classpath.
-            Apache POI may pull an older commons-io which can break Testcontainers file copy (NoSuchMethodError: FileTimes.toUnixTime).
-         -->
-        <commons-io.version>2.22.0</commons-io.version>
-        <!--
-            commons-compress 1.28+ requires commons-lang3 containing ArrayFill (>= 3.14.0).
-            Testcontainers (docker-java) may require SystemProperties.getUserName(String) (>= 3.17.0).
-         -->
-        <commons-lang3.version>3.21.0</commons-lang3.version>
-        <netty.version>4.2.20.Final</netty.version>
-        <log4j2.version>2.26.1</log4j2.version>
         <rabbit-amqp-client.version>5.33.1</rabbit-amqp-client.version>
-        <httpclient5.version>5.6.3</httpclient5.version>
-        <httpcore5.version>5.4.3</httpcore5.version>
-        <aws.sdk.version>2.57.12</aws.sdk.version>
-        <!--
-            Mockito inline mock maker relies on Byte Buddy instrumentation.
-            On some macOS/JDK builds, runtime self-attach is not available; pre-attaching the agent fixes it.
-            Use ${byte-buddy.version} from Spring Boot BOM so the agent path in argLine always matches
-            the version Maven actually resolves transitively.
-         -->
-        <!-- byte-buddy-agent.version intentionally removed; use ${byte-buddy.version} from Spring Boot BOM -->
     </properties>
     <!--  设置打包方式pom  -->
     <packaging>pom</packaging>
@@ -119,66 +83,11 @@
             </dependency>
             <!--     共享库     -->
             <dependency>
-                <groupId>cn.hutool</groupId>
-                <artifactId>hutool-all</artifactId>
-                <version>${hutool.version}</version>
-            </dependency>
-            <dependency>
                 <groupId>com.baomidou</groupId>
                 <artifactId>mybatis-plus-bom</artifactId>
                 <version>${mybatis-plus-bom.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
-            </dependency>
-            <!-- Dubbo 的 metadata/BOM 链路声明了 protobuf 3.25.1（CVE-2024-7254）；
-                 统一导入 protobuf BOM，使声明与运行时解析一致。 -->
-            <dependency>
-                <groupId>com.google.protobuf</groupId>
-                <artifactId>protobuf-bom</artifactId>
-                <version>${protobuf.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <dependency>
-                <groupId>io.netty</groupId>
-                <artifactId>netty-bom</artifactId>
-                <version>${netty.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <!-- TestContainers BOM -->
-            <dependency>
-                <groupId>org.testcontainers</groupId>
-                <artifactId>testcontainers-bom</artifactId>
-                <version>${testcontainers.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <!-- Force commons-compress version to avoid POI runtime incompatibility in tests -->
-            <dependency>
-                <groupId>org.apache.commons</groupId>
-                <artifactId>commons-compress</artifactId>
-                <version>${commons-compress.version}</version>
-            </dependency>
-            <!-- Force commons-io version to avoid Testcontainers/POI runtime incompatibility in tests -->
-            <dependency>
-                <groupId>commons-io</groupId>
-                <artifactId>commons-io</artifactId>
-                <version>${commons-io.version}</version>
-            </dependency>
-            <!-- Ensure commons-lang3 matches commons-compress runtime needs (ArrayFill) -->
-            <dependency>
-                <groupId>org.apache.commons</groupId>
-                <artifactId>commons-lang3</artifactId>
-                <version>${commons-lang3.version}</version>
-            </dependency>
-            <!-- Override Bouncy Castle: CVE-2026-5598 (covert timing channel),
-                 CVE-2026-8763 (critical) and CVE-2026-13506 are fixed in 1.85+.
-                 Note: the project does not use Bouncy Castle directly or FrodoEngine. -->
-            <dependency>
-                <groupId>org.bouncycastle</groupId>
-                <artifactId>bcprov-jdk18on</artifactId>
-                <version>1.86</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -188,7 +97,6 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-enforcer-plugin</artifactId>
-                <version>3.7.0</version>
                 <executions>
                     <execution>
                         <id>enforce-java-21</id>
@@ -220,7 +128,6 @@
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
-                <version>${jacoco.version}</version>
                 <configuration>
                     <excludes>
                         <!-- Avoid JaCoCo instrumenting huge 3rd-party parser methods (can trigger MethodTooLargeException) -->
@@ -266,7 +173,6 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-failsafe-plugin</artifactId>
-                        <version>${maven-failsafe-plugin.version}</version>
                         <configuration>
                             <includes>
                                 <include>**/*IT.java</include>

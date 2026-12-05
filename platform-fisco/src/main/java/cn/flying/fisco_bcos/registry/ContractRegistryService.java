@@ -297,7 +297,7 @@ public class ContractRegistryService {
      * 校验源码、ABI 和 ECC/SM creation/runtime 路径均安全且互不复用。
      */
     private boolean hasValidArtifactPaths(ContractArtifactCatalog.ContractArtifact artifact) {
-        if (artifact.sourcePaths() == null || artifact.sourcePaths().size() < 2) {
+        if (artifact.sourcePaths() == null || artifact.sourcePaths().isEmpty()) {
             return false;
         }
         Set<String> normalizedSourcePaths = new LinkedHashSet<>();
