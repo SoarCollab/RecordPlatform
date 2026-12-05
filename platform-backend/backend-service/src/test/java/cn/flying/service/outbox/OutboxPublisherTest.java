@@ -67,7 +67,7 @@ class OutboxPublisherTest {
                 .setStatus(OutboxEvent.STATUS_PENDING)
                 .setRetryCount(0);
 
-        when(outboxMapper.reclaimExpiredLeases(eq(1L), any(Date.class))).thenReturn(1);
+        when(outboxMapper.reclaimExpiredLeases(eq(1L), any(Date.class), eq(5))).thenReturn(1);
         when(outboxMapper.fetchPendingEvents(eq(1L), any(Date.class), eq(100))).thenReturn(List.of(event));
         when(outboxMapper.claimEventsByIds(eq(List.of("evt-1")), anyString(), any(Date.class), any(Date.class)))
                 .thenReturn(1);
@@ -80,7 +80,7 @@ class OutboxPublisherTest {
         assertThat(claimed.get(0).getClaimedAt()).isNotNull();
         assertThat(claimed.get(0).getLeaseUntil()).isAfter(claimed.get(0).getClaimedAt());
 
-        verify(outboxMapper).reclaimExpiredLeases(eq(1L), any(Date.class));
+        verify(outboxMapper).reclaimExpiredLeases(eq(1L), any(Date.class), eq(5));
         verify(outboxMapper).claimEventsByIds(eq(List.of("evt-1")), eq(claimed.get(0).getClaimToken()), any(Date.class), any(Date.class));
     }
 
@@ -97,7 +97,7 @@ class OutboxPublisherTest {
                 .setRetryCount(0);
 
         when(tenantMapper.selectActiveTenantIds()).thenReturn(List.of(7L));
-        when(outboxMapper.reclaimExpiredLeases(eq(7L), any(Date.class))).thenReturn(0);
+        when(outboxMapper.reclaimExpiredLeases(eq(7L), any(Date.class), eq(5))).thenReturn(0);
         when(outboxMapper.fetchPendingEvents(eq(7L), any(Date.class), eq(100))).thenReturn(List.of(event));
         when(outboxMapper.claimEventsByIds(eq(List.of("evt-2")), anyString(), any(Date.class), any(Date.class)))
                 .thenReturn(1);
@@ -171,9 +171,35 @@ class OutboxPublisherTest {
 
         outboxPublisher.publishPendingEvents();
 
-        verify(outboxMapper, never()).reclaimExpiredLeases(anyLong(), any(Date.class));
+        verify(outboxMapper, never()).reclaimExpiredLeases(anyLong(), any(Date.class), anyInt());
         verify(outboxMapper, never()).claimEventsByIds(anyList(), anyString(), any(Date.class), any(Date.class));
         verify(outboxMapper).markSent("evt-legacy");
         verify(outboxMapper, never()).markSentIfClaimed(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("should skip RabbitMQ publish when batch claim lease expired before send and tolerate partial claim count")
+    void publishSingleEvent_whenLeaseAlreadyExpired_skipsSend() {
+        OutboxEvent expired = new OutboxEvent()
+                .setId("evt-expired")
+                .setTenantId(1L)
+                .setEventType("file.stored")
+                .setPayload("{}")
+                .setClaimToken("nodeA:expired")
+                .setLeaseUntil(new Date(System.currentTimeMillis() - 1_000L))
+                .setRetryCount(0);
+
+        outboxPublisher.publishSingleEvent(expired);
+
+        verifyNoInteractions(rabbitTemplate);
+        verify(outboxMapper, never()).markSentIfClaimed(anyString(), anyString());
+
+        // Partial claim rows mismatch logs warning without failing
+        when(outboxMapper.reclaimExpiredLeases(eq(9L), any(Date.class), eq(5))).thenReturn(0);
+        when(outboxMapper.fetchPendingEvents(eq(9L), any(Date.class), eq(100)))
+                .thenReturn(List.of(expired.setId("evt-partial").setTenantId(9L)));
+        when(outboxMapper.claimEventsByIds(anyList(), anyString(), any(Date.class), any(Date.class))).thenReturn(0);
+
+        assertThat(outboxPublisher.claimPendingEventsForTenant(9L)).hasSize(1);
     }
 }

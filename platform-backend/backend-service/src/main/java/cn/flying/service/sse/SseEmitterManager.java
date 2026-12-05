@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -329,11 +330,17 @@ public class SseEmitterManager {
      * 发送事件到用户的所有连接（本节点投递并向集群其他节点扇出）
      */
     public void sendToUser(Long tenantId, Long userId, SseEvent event) {
+        boolean clusterActive = isClusterActive();
+        if (!clusterActive && !hasLocalUserConnections(tenantId, userId)) {
+            return;
+        }
         String eventData = serializeEventPayload(event.getPayload());
         deliverLocalToUser(tenantId, userId, event.getType(), eventData);
-        publishClusterMessage(new SseClusterMessage(
-                instanceId, tenantId, SseClusterMessage.Scope.USER,
-                userId, null, event.getType(), eventData));
+        if (clusterActive) {
+            publishClusterMessage(new SseClusterMessage(
+                    instanceId, tenantId, SseClusterMessage.Scope.USER,
+                    userId, null, event.getType(), eventData));
+        }
     }
 
     /**
@@ -343,28 +350,43 @@ public class SseEmitterManager {
         if (userIds == null || userIds.isEmpty()) {
             return;
         }
+        boolean clusterActive = isClusterActive();
+        if (!clusterActive && !hasAnyLocalUserConnections(tenantId, userIds)) {
+            return;
+        }
         String eventData = serializeEventPayload(event.getPayload());
         deliverLocalToUsers(tenantId, userIds, event.getType(), eventData);
-        publishClusterMessage(new SseClusterMessage(
-                instanceId, tenantId, SseClusterMessage.Scope.USERS,
-                null, userIds, event.getType(), eventData));
+        if (clusterActive) {
+            publishClusterMessage(new SseClusterMessage(
+                    instanceId, tenantId, SseClusterMessage.Scope.USERS,
+                    null, userIds, event.getType(), eventData));
+        }
     }
 
     /**
      * 向租户内所有在线连接广播事件（本节点投递并向集群其他节点扇出）
      */
     public void broadcastToTenant(Long tenantId, SseEvent event) {
+        boolean clusterActive = isClusterActive();
+        if (!clusterActive && !hasLocalTenantConnections(tenantId)) {
+            return;
+        }
         String eventData = serializeEventPayload(event.getPayload());
         deliverLocalBroadcast(tenantId, event.getType(), eventData);
-        publishClusterMessage(new SseClusterMessage(
-                instanceId, tenantId, SseClusterMessage.Scope.TENANT,
-                null, null, event.getType(), eventData));
+        if (clusterActive) {
+            publishClusterMessage(new SseClusterMessage(
+                    instanceId, tenantId, SseClusterMessage.Scope.TENANT,
+                    null, null, event.getType(), eventData));
+        }
     }
 
     /**
      * Handles an incoming Redis Pub/Sub cluster message from a peer instance without re-publishing.
      */
     public void handleClusterMessage(String rawMessage) {
+        if (!clusterEnabled) {
+            return;
+        }
         if (rawMessage == null || rawMessage.isBlank()) {
             return;
         }
@@ -657,6 +679,38 @@ public class SseEmitterManager {
                 emittersByTenant.size(), getTotalOnlineCount(), getTotalConnectionCount());
     }
 
+    private boolean hasLocalUserConnections(Long tenantId, Long userId) {
+        if (tenantId == null || userId == null) {
+            return false;
+        }
+        Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
+        return tenantEmitters != null && tenantEmitters.containsKey(userId);
+    }
+
+    private boolean hasAnyLocalUserConnections(Long tenantId, Set<Long> userIds) {
+        if (tenantId == null || userIds == null || userIds.isEmpty()) {
+            return false;
+        }
+        Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
+        if (tenantEmitters == null || tenantEmitters.isEmpty()) {
+            return false;
+        }
+        for (Long userId : userIds) {
+            if (tenantEmitters.containsKey(userId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasLocalTenantConnections(Long tenantId) {
+        if (tenantId == null) {
+            return false;
+        }
+        Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
+        return tenantEmitters != null && !tenantEmitters.isEmpty();
+    }
+
     private boolean isClusterActive() {
         return clusterEnabled && stringRedisTemplate != null;
     }
@@ -691,7 +745,8 @@ public class SseEmitterManager {
             return;
         }
         try {
-            long ttlSeconds = Math.max(10L, presenceTtlSeconds);
+            // Keep presence TTL strictly above the 30s heartbeat interval to prevent flapping
+            long ttlSeconds = Math.max(60L, presenceTtlSeconds);
             long expiresAt = System.currentTimeMillis() + ttlSeconds * 1000L;
             String key = presenceKey(tenantId);
             stringRedisTemplate.opsForZSet().add(key, presenceMember(userId), expiresAt);
@@ -719,7 +774,7 @@ public class SseEmitterManager {
             return;
         }
         long now = System.currentTimeMillis();
-        long ttlSeconds = Math.max(10L, presenceTtlSeconds);
+        long ttlSeconds = Math.max(60L, presenceTtlSeconds);
         long expiresAt = now + ttlSeconds * 1000L;
         for (var entry : onlineUsersByTenant.entrySet()) {
             Long tenantId = entry.getKey();
@@ -729,9 +784,11 @@ public class SseEmitterManager {
             }
             try {
                 String key = presenceKey(tenantId);
+                Set<ZSetOperations.TypedTuple<String>> tuples = HashSet.newHashSet(users.size());
                 for (Long userId : users) {
-                    stringRedisTemplate.opsForZSet().add(key, presenceMember(userId), expiresAt);
+                    tuples.add(ZSetOperations.TypedTuple.of(presenceMember(userId), (double) expiresAt));
                 }
+                stringRedisTemplate.opsForZSet().add(key, tuples);
                 stringRedisTemplate.opsForZSet().removeRangeByScore(key, 0D, (double) now);
                 stringRedisTemplate.expire(key, Duration.ofSeconds(ttlSeconds * 2L));
             } catch (Exception e) {

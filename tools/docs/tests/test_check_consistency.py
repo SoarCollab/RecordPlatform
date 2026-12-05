@@ -242,7 +242,7 @@ class DocumentationEvidenceConsistencyTest(unittest.TestCase):
     def test_runtime_versions_validate_platform_bom_inheritance(self) -> None:
         """Require platform-bom Spring Boot parent and consistent module BOM inheritance."""
         self.copy_file("platform-bom/pom.xml")
-        for rel_path in check_consistency.SPRING_BOOT_POMS:
+        for rel_path in check_consistency.PLATFORM_MODULE_POMS:
             self.copy_file(rel_path)
         self.copy_file("platform-frontend/package.json")
 

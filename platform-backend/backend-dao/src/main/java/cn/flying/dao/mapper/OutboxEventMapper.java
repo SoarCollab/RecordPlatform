@@ -41,12 +41,17 @@ public interface OutboxEventMapper extends BaseMapper<OutboxEvent> {
                          @Param("leaseUntil") Date leaseUntil);
 
     /**
-     * Reclaims claimed events whose lease has expired so surviving instances can retry them.
+     * Reclaims claimed events whose lease has expired, increments retry_count, and transitions
+     * exhausted events to FAILED to prevent crash loops on poison messages.
      */
     @Update("UPDATE outbox_event " +
-            "SET status = 'PENDING', claim_token = NULL, claimed_at = NULL, lease_until = NULL " +
+            "SET status = CASE WHEN retry_count + 1 >= #{maxRetries} THEN 'FAILED' ELSE 'PENDING' END, " +
+            "retry_count = retry_count + 1, next_attempt_at = #{now}, " +
+            "claim_token = NULL, claimed_at = NULL, lease_until = NULL " +
             "WHERE status = 'CLAIMED' AND tenant_id = #{tenantId} AND lease_until <= #{now}")
-    int reclaimExpiredLeases(@Param("tenantId") Long tenantId, @Param("now") Date now);
+    int reclaimExpiredLeases(@Param("tenantId") Long tenantId,
+                             @Param("now") Date now,
+                             @Param("maxRetries") int maxRetries);
 
     /**
      * 标记事件为已发送（id 唯一，无需租户参数）

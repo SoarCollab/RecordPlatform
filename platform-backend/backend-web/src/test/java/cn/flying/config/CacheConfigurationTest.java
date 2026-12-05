@@ -177,5 +177,19 @@ class CacheConfigurationTest {
             activeLifecycle.stop();
         }
         assertThat(activeLifecycle.isRunning()).isFalse();
+
+        // Failing start cleans up and keeps running == false
+        RedisConnectionFactory brokenFactory = mock(RedisConnectionFactory.class);
+        when(brokenFactory.getConnection()).thenThrow(new RuntimeException("Redis unreachable"));
+        StaticListableBeanFactory brokenListable = new StaticListableBeanFactory();
+        brokenListable.addBean("redisConnectionFactory", brokenFactory);
+        SmartLifecycle failingLifecycle = config.clusterRedisMessagingLifecycle(
+                brokenListable.getBeanProvider(RedisConnectionFactory.class),
+                wiredFactory.getBeanProvider(SseEmitterManager.class),
+                wiredFactory.getBeanProvider(ClusterCacheInvalidator.class),
+                "sse:tenant:",
+                "cache:evict");
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, failingLifecycle::start);
+        assertThat(failingLifecycle.isRunning()).isFalse();
     }
 }

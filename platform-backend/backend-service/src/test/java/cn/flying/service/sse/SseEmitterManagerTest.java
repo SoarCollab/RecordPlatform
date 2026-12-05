@@ -438,6 +438,19 @@ class SseEmitterManagerTest {
 
             assertTrue(disabledManager.isOnline(TENANT_1, USER_1));
             assertEquals(1, disabledManager.getOnlineCount(TENANT_1));
+
+            // Offline targets and inbound peer messages are no-ops when cluster switch is disabled
+            disabledManager.sendToUser(TENANT_1, USER_2, SseEvent.of(SseEventType.NEW_MESSAGE, new Object() {
+                @SuppressWarnings("unused")
+                public Object getSelf() {
+                    return this;
+                }
+            }));
+            disabledManager.sendToUsers(TENANT_1, Set.of(USER_2), SseEvent.of(SseEventType.NEW_MESSAGE, "ignored"));
+            disabledManager.broadcastToTenant(TENANT_2, SseEvent.of(SseEventType.NEW_ANNOUNCEMENT, "ignored"));
+            disabledManager.handleClusterMessage(
+                    "{\"originInstanceId\":\"peer-1\",\"tenantId\":1,\"scope\":\"CLOSE_USER\",\"targetUserId\":100}");
+            assertTrue(disabledManager.isOnline(TENANT_1, USER_1));
             verifyNoInteractions(redisTemplate);
         }
 
@@ -580,13 +593,14 @@ class SseEmitterManagerTest {
             assertTrue(online.contains(88L));
             assertEquals(2, online.size());
 
-            // Heartbeat triggers refreshLocalPresence
+            // Heartbeat triggers batch ZSet add in refreshLocalPresence
             clusterManager.sendHeartbeat();
-            verify(zSetOps, atLeast(2)).add(eq("sse:online:tenant:1"), eq("100:" + clusterManager.getInstanceId()), anyDouble());
+            verify(zSetOps).add(eq("sse:online:tenant:1"), argThat(tuples -> tuples != null && tuples.size() == 1));
             verify(zSetOps).removeRangeByScore(eq("sse:online:tenant:1"), eq(0D), anyDouble());
 
             // Inject Redis failures on write paths and ensure graceful degradation
             when(zSetOps.add(anyString(), anyString(), anyDouble())).thenThrow(new RuntimeException("zadd down"));
+            when(zSetOps.add(anyString(), anySet())).thenThrow(new RuntimeException("batch zadd down"));
             when(zSetOps.remove(anyString(), any())).thenThrow(new RuntimeException("zrem down"));
             doThrow(new RuntimeException("pubsub down")).when(redisTemplate).convertAndSend(anyString(), anyString());
 

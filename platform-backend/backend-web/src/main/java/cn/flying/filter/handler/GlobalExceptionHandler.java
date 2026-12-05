@@ -5,6 +5,7 @@ import cn.flying.common.constant.Result;
 import cn.flying.common.constant.ResultEnum;
 import cn.flying.common.exception.GeneralException;
 import cn.flying.common.exception.RetryableException;
+import cn.flying.common.util.Const;
 import cn.flying.common.util.ErrorPayloadFactory;
 import cn.flying.common.util.SensitiveDataMasker;
 import jakarta.validation.ConstraintViolation;
@@ -47,6 +48,9 @@ import java.util.stream.Collectors;
 @ResponseBody
 @Slf4j
 public class GlobalExceptionHandler {
+
+    private static final String MDC_OTEL_TRACE_ID = "trace_id";
+    private static final String ZERO_OTEL_TRACE_ID = "00000000000000000000000000000000";
 
     /**
      * 处理缺失必填请求参数（如 @RequestParam 缺失）。
@@ -410,10 +414,14 @@ public class GlobalExceptionHandler {
     }
 
     private String currentTraceId() {
-        String traceId = MDC.get("traceId");
+        String traceId = MDC.get(Const.TRACE_ID);
         if (traceId != null && !traceId.isEmpty()) {
             return traceId;
         }
-        return MDC.get("trace_id");
+        String otelTraceId = MDC.get(MDC_OTEL_TRACE_ID);
+        if (otelTraceId == null || otelTraceId.isBlank() || ZERO_OTEL_TRACE_ID.equals(otelTraceId)) {
+            return null;
+        }
+        return otelTraceId;
     }
 }

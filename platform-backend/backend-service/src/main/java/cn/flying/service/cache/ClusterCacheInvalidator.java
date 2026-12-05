@@ -102,6 +102,9 @@ public class ClusterCacheInvalidator {
      * Applies a peer invalidation message to the raw local Caffeine cache without re-broadcasting.
      */
     public void handleInvalidationMessage(String rawMessage) {
+        if (!enabled) {
+            return;
+        }
         if (rawMessage == null || rawMessage.isBlank()) {
             return;
         }

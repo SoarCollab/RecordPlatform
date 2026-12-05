@@ -94,6 +94,14 @@ class ClusterCacheInvalidatorTest {
 
         assertThat(cache.get("1:off")).isNull();
         verifyNoInteractions(redisTemplate);
+
+        // Disabled switch must also ignore inbound remote invalidations
+        Cache rawCache = rawManager.getCache("fileDecryptInfo");
+        assertThat(rawCache).isNotNull();
+        rawCache.put("1:keep", "keepValue");
+        invalidator.handleInvalidationMessage(
+                "{\"originInstanceId\":\"peer-1\",\"cacheName\":\"fileDecryptInfo\",\"action\":\"EVICT\",\"key\":\"1:keep\"}");
+        assertThat(rawCache.get("1:keep")).isNotNull();
     }
 
     @Test

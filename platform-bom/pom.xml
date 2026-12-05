@@ -37,8 +37,11 @@
         <jacoco.version>0.8.16</jacoco.version>
         <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
         <maven-compiler-plugin.version>3.15.0</maven-compiler-plugin.version>
-        <maven-enforcer-plugin.version>3.6.2</maven-enforcer-plugin.version>
-        <!-- Spring Cloud BOM must be imported before Spring Cloud Alibaba BOM -->
+        <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
+        <!-- Spring Cloud / Spring Cloud Alibaba BOMs are imported per consumer module
+             (platform-storage, backend-web) rather than globally here to preserve
+             platform-fisco's web3j -> okhttp-jvm:5.5.0 resolution; consumer modules must import
+             Spring Cloud BOM before Spring Cloud Alibaba BOM. -->
         <spring-cloud.version>2025.1.4</spring-cloud.version>
         <spring-cloud-alibaba-dependencies.version>2025.1.0.0</spring-cloud-alibaba-dependencies.version>
         <jackson2.version>2.21.7</jackson2.version>

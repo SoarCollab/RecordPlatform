@@ -119,7 +119,7 @@ public class OutboxPublisher {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<OutboxEvent> claimPendingEventsForTenant(Long tenantId) {
         Date now = new Date();
-        int reclaimed = outboxMapper.reclaimExpiredLeases(tenantId, now);
+        int reclaimed = outboxMapper.reclaimExpiredLeases(tenantId, now, MAX_RETRIES);
         if (reclaimed > 0) {
             log.warn("Reclaimed {} expired outbox leases for tenant {}", reclaimed, tenantId);
         }
@@ -132,7 +132,11 @@ public class OutboxPublisher {
         String claimToken = instanceId + ":" + UUID.randomUUID();
         Date leaseUntil = new Date(now.getTime() + Math.max(1L, leaseSeconds) * 1000L);
         List<String> ids = events.stream().map(OutboxEvent::getId).toList();
-        outboxMapper.claimEventsByIds(ids, claimToken, now, leaseUntil);
+        int claimedRows = outboxMapper.claimEventsByIds(ids, claimToken, now, leaseUntil);
+        if (claimedRows != events.size()) {
+            log.warn("Outbox 认领行数与拉取行数不一致: tenant={}, fetched={}, claimed={}",
+                    tenantId, events.size(), claimedRows);
+        }
 
         for (OutboxEvent event : events) {
             event.setStatus(OutboxEvent.STATUS_CLAIMED);
@@ -149,8 +153,13 @@ public class OutboxPublisher {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void publishSingleEvent(OutboxEvent event) {
-        Timer.Sample timerSample = sagaMetrics.startOutboxTimer();
         String claimToken = event.getClaimToken();
+        if (claimToken != null && event.getLeaseUntil() != null && !event.getLeaseUntil().after(new Date())) {
+            log.warn("Skipped publishing outbox event because batch lease expired before send: id={}, claimToken={}",
+                    event.getId(), claimToken);
+            return;
+        }
+        Timer.Sample timerSample = sagaMetrics.startOutboxTimer();
         try {
             publishToRabbitMQ(event);
             int updated = claimToken != null

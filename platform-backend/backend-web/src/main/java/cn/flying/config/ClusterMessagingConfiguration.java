@@ -64,10 +64,22 @@ public class ClusterMessagingConfiguration {
 
                 listenerContainer.addMessageListener(sseListener, new PatternTopic(sseChannelPrefix + "*"));
                 listenerContainer.addMessageListener(cacheListener, new ChannelTopic(cacheEvictChannel));
-                listenerContainer.afterPropertiesSet();
-                listenerContainer.start();
-
                 this.container = listenerContainer;
+                try {
+                    listenerContainer.afterPropertiesSet();
+                    listenerContainer.start();
+                } catch (RuntimeException e) {
+                    try {
+                        listenerContainer.destroy();
+                    } catch (Exception destroyError) {
+                        log.warn("Error destroying cluster RedisMessageListenerContainer: {}",
+                                destroyError.getMessage());
+                    } finally {
+                        this.container = null;
+                    }
+                    throw e;
+                }
+
                 this.running = true;
                 log.info("Cluster Redis Pub/Sub subscriptions started: ssePattern={}*, cacheChannel={}",
                         sseChannelPrefix, cacheEvictChannel);

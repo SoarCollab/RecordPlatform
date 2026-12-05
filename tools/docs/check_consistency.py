@@ -16,7 +16,7 @@ from xml.etree import ElementTree
 
 CORE_WORKFLOWS = ("test.yml", "perf-smoke.yml", "docs.yml", "security-poc.yml", "docs-consistency.yml")
 BOM_POM = "platform-bom/pom.xml"
-SPRING_BOOT_POMS = (
+PLATFORM_MODULE_POMS = (
     "platform-api/pom.xml",
     "platform-verifier/pom.xml",
     "platform-backend/pom.xml",
@@ -654,6 +654,8 @@ def read_parent_coords(pom_path: Path) -> tuple[tuple[str, str, str] | None, str
         project = ElementTree.parse(pom_path).getroot()
     except ElementTree.ParseError as error:
         return None, f"{pom_path} is not valid XML: {error}"
+    except OSError as error:
+        return None, f"{pom_path} cannot be read: {error}"
 
     parent = find_direct_child(project, "parent")
     if parent is None:
@@ -673,6 +675,8 @@ def read_pom_version(pom_path: Path) -> tuple[str | None, str | None]:
         project = ElementTree.parse(pom_path).getroot()
     except ElementTree.ParseError as error:
         return None, f"{pom_path} is not valid XML: {error}"
+    except OSError as error:
+        return None, f"{pom_path} cannot be read: {error}"
 
     version = direct_child_text(project, "version")
     if not version:
@@ -730,6 +734,7 @@ def read_package_json_versions(package_json_path: Path) -> dict[str, str]:
 
 def collect_runtime_versions(root: Path, result: CheckResult) -> RuntimeVersions | None:
     """Collect canonical runtime versions and append collection issues to result."""
+    initial_issue_count = len(result.issues)
     bom_path = root / BOM_POM
     spring_boot_version, bom_issue = read_spring_boot_parent_version(bom_path)
     if bom_issue:
@@ -738,7 +743,7 @@ def collect_runtime_versions(root: Path, result: CheckResult) -> RuntimeVersions
     if bom_version_issue:
         result.issues.append(bom_version_issue)
 
-    for rel_path in SPRING_BOOT_POMS:
+    for rel_path in PLATFORM_MODULE_POMS:
         pom_path = root / rel_path
         coords, issue = read_parent_coords(pom_path)
         if issue:
@@ -760,7 +765,7 @@ def collect_runtime_versions(root: Path, result: CheckResult) -> RuntimeVersions
     for missing in missing_frontend:
         result.issues.append(f"Missing frontend dependency version in package.json: {missing}")
 
-    if spring_boot_version is None or result.issues or missing_frontend:
+    if spring_boot_version is None or len(result.issues) > initial_issue_count:
         return None
 
     return RuntimeVersions(
