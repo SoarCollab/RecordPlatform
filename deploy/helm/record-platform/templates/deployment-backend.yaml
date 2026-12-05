@@ -14,6 +14,8 @@ spec:
       {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "backend") | nindent 6 }}
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
       labels:
         {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "backend") | nindent 8 }}
     spec:
@@ -54,9 +56,9 @@ spec:
             - name: SERVER_SERVLET_CONTEXT_PATH
               value: {{ .Values.backend.contextPath | quote }}
             - name: SSL_ENABLED
-              value: "false"
+              value: {{ ternary "false" "true" .Values.backend.tlsTerminationAtIngress | quote }}
             - name: REQUIRE_SSL
-              value: "false"
+              value: {{ ternary "false" "true" .Values.backend.tlsTerminationAtIngress | quote }}
             - name: SNOWFLAKE_WORKER_ID
               value: "-1"
             - name: SNOWFLAKE_DATA_CENTER_ID

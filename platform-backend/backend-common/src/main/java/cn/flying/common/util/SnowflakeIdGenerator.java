@@ -196,15 +196,16 @@ public class SnowflakeIdGenerator implements InitializingBean {
     }
 
     private int resolveDataCenterId() {
-        // 优先级1: 从环境变量读取
-        String dcIdEnv = System.getenv("SNOWFLAKE_DATACENTER_ID");
-        if (dcIdEnv != null) {
-            try {
-                return Integer.parseInt(dcIdEnv) & MAX_DATA_CENTER_ID;
-            } catch (NumberFormatException e) {
-                // 环境变量格式错误时降级到自动生成
-                log.info("Invalid SNOWFLAKE_DATACENTER_ID environment variable, using IP");
-            }
+        // Priority 1: explicit non-negative env var (accept both underscore variants)
+        String envName = "SNOWFLAKE_DATA_CENTER_ID";
+        String dcIdEnv = System.getenv(envName);
+        if (dcIdEnv == null || dcIdEnv.isBlank()) {
+            envName = "SNOWFLAKE_DATACENTER_ID";
+            dcIdEnv = System.getenv(envName);
+        }
+        int parsed = parseNonNegativeEnvId(dcIdEnv, MAX_DATA_CENTER_ID, envName);
+        if (parsed >= 0) {
+            return parsed;
         }
 
         // 优先级2: 根据主机IP自动生成（示例：取IPv4最后一段的模）
@@ -240,15 +241,14 @@ public class SnowflakeIdGenerator implements InitializingBean {
     }
 
     private int resolveWorkerId() {
-        // 优先级1: 从环境变量读取
-        String workerIdEnv = System.getenv("SNOWFLAKE_WORKER_ID");
-        if (workerIdEnv != null) {
-            try {
-                return Integer.parseInt(workerIdEnv) & MAX_WORKER_ID;
-            } catch (NumberFormatException e) {
-                // 降级到自动生成
-                log.info("Invalid SNOWFLAKE_WORKER_ID environment variable, using IP + PID");
-            }
+        // Priority 1: explicit non-negative env var; negative sentinel triggers IP + PID auto-resolution
+        int parsed = parseNonNegativeEnvId(
+                System.getenv("SNOWFLAKE_WORKER_ID"),
+                MAX_WORKER_ID,
+                "SNOWFLAKE_WORKER_ID"
+        );
+        if (parsed >= 0) {
+            return parsed;
         }
 
         // 优先级2: 根据IP + PID生成唯一值（示例）
@@ -264,6 +264,27 @@ public class SnowflakeIdGenerator implements InitializingBean {
 
         // 优先级3: 返回随机值（确保同一数据中心内不同）
         return ThreadLocalRandom.current().nextInt(MAX_WORKER_ID + 1);
+    }
+
+    /**
+     * Parse an explicit non-negative Snowflake node/datacenter ID from env, treating blank or negative
+     * sentinel values as auto-resolution triggers (-1).
+     */
+    static int parseNonNegativeEnvId(String rawValue, int maxId, String envName) {
+        if (rawValue == null || rawValue.isBlank()) {
+            return -1;
+        }
+        try {
+            int parsed = Integer.parseInt(rawValue.trim());
+            if (parsed < 0) {
+                log.info("Negative {} sentinel ({}) configured, falling back to auto-resolution", envName, parsed);
+                return -1;
+            }
+            return parsed & maxId;
+        } catch (NumberFormatException e) {
+            log.info("Invalid {} environment variable, falling back to auto-resolution", envName);
+            return -1;
+        }
     }
 
     /** 获取当前进程 ID */

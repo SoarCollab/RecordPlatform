@@ -86,6 +86,7 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
       database: ${REDIS_DATABASE:0}
+      timeout: ${REDIS_TIMEOUT:5s}
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: GMT+8

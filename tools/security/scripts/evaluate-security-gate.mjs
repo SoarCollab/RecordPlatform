@@ -229,6 +229,26 @@ export function extractTrivyFindings(payload) {
         message: String(vuln?.Title || vuln?.Description || "").split("\n")[0].slice(0, 180),
       });
     }
+    const secrets = Array.isArray(group?.Secrets) ? group.Secrets : [];
+    for (const secret of secrets) {
+      findings.push({
+        scanner: "trivy",
+        ruleId: String(secret?.RuleID || "secret"),
+        target,
+        severity: normalizeSeverity(secret?.Severity || "HIGH"),
+        message: String(secret?.Title || secret?.Match || "").split("\n")[0].slice(0, 180),
+      });
+    }
+    const misconfigs = Array.isArray(group?.Misconfigurations) ? group.Misconfigurations : [];
+    for (const misconfig of misconfigs) {
+      findings.push({
+        scanner: "trivy",
+        ruleId: String(misconfig?.ID || "misconfig"),
+        target,
+        severity: normalizeSeverity(misconfig?.Severity),
+        message: String(misconfig?.Title || misconfig?.Message || "").split("\n")[0].slice(0, 180),
+      });
+    }
   }
   return findings;
 }
@@ -360,7 +380,8 @@ export function evaluateGate({ policy, findings, activeScanners = [], scannerErr
   for (const finding of findings) {
     const minRank = ranks.get(finding.scanner);
     const findingRank = SEVERITY_RANK.get(finding.severity);
-    if (minRank === undefined || findingRank === undefined || findingRank < minRank) {
+    // Fail closed when severity is UNKNOWN for an active scanner instead of silently skipping it.
+    if (minRank === undefined || (findingRank !== undefined && findingRank < minRank)) {
       continue;
     }
     const matched = findMatchingException(finding, activeExceptions);
@@ -457,7 +478,12 @@ async function readJsonRequired(filePath, label, errors) {
   const resolved = path.resolve(filePath);
   try {
     const raw = await fs.readFile(resolved, "utf8");
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object") {
+      errors.push(`${label} must contain a JSON object or array: ${resolved}`);
+      return null;
+    }
+    return parsed;
   } catch (err) {
     errors.push(`${label} missing or unreadable: ${resolved} (${err.message})`);
     return null;

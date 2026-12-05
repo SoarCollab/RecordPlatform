@@ -684,4 +684,23 @@ class CommonUtilsTest {
             assertThat(CommonUtils.calculateFileSha256Hex(nonExistent)).isNull();
         }
     }
+
+    @Nested
+    @DisplayName("SnowflakeIdGenerator Env Resolution Tests")
+    class SnowflakeIdGeneratorEnvResolutionTests {
+
+        @Test
+        @DisplayName("should ignore negative sentinels and invalid values while masking non-negative IDs")
+        @SilenceLoggers("cn.flying.common.util.SnowflakeIdGenerator")
+        void shouldResolveEnvIdsSafely() {
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("-1", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("-5", 31, "SNOWFLAKE_DATA_CENTER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId(null, 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("   ", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("abc", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("0", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(0);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("5", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(5);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("35", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(3);
+        }
+    }
 }

@@ -46,6 +46,10 @@ class HelmChartContractTest(unittest.TestCase):
         prod_values = (CHART_DIR / "values-prod.yaml").read_text(encoding="utf-8")
 
         self.assertIn("runAsNonRoot: true", values)
+        self.assertIn("runAsUser: 10001", values)
+        self.assertIn("fsGroup: 10001", values)
+        self.assertIn("runAsUser: 101", values)
+        self.assertIn("tmpSizeLimit: 10Gi", values)
         self.assertIn("readOnlyRootFilesystem: true", values)
         self.assertIn("allowPrivilegeEscalation: false", values)
         self.assertIn("nonceStoreType: redis", values)
@@ -64,13 +68,18 @@ class HelmChartContractTest(unittest.TestCase):
                 self.assertIn("livenessProbe:", content)
                 self.assertIn("readinessProbe:", content)
                 self.assertIn("terminationGracePeriodSeconds:", content)
+                self.assertIn("checksum/config:", content)
 
         backend = (TEMPLATES_DIR / "deployment-backend.yaml").read_text(encoding="utf-8")
+        fisco = (TEMPLATES_DIR / "deployment-fisco.yaml").read_text(encoding="utf-8")
         configmap = (TEMPLATES_DIR / "configmap.yaml").read_text(encoding="utf-8")
         ext_secret = (TEMPLATES_DIR / "external-secret.yaml").read_text(encoding="utf-8")
         self.assertIn("SSL_ENABLED", backend)
         self.assertIn("SNOWFLAKE_WORKER_ID", backend)
+        self.assertIn("type: Recreate", fisco)
+        self.assertIn("fisco.persistence.enabled must be true", fisco)
         self.assertIn("LOG_PATH", configmap)
+        self.assertIn("SPRING_RABBITMQ_HOST", configmap)
         self.assertIn("S3_ACCESS_KEY", ext_secret)
 
     def test_test_workflow_validates_helm_chart(self) -> None:

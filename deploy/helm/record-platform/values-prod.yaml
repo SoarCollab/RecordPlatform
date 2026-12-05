@@ -2,6 +2,11 @@ global:
   springProfilesActive: prod
 
 config:
+  nacosHost: "nacos.infra.svc.cluster.local"
+  redisHost: "redis.infra.svc.cluster.local"
+  rabbitmqHost: "rabbitmq.infra.svc.cluster.local"
+  s3Endpoint: "http://rustfs.infra.svc.cluster.local:9000"
+  otelExporterEndpoint: "http://otel-collector.observability.svc.cluster.local:4317"
   corsAllowedOrigins: "https://record-platform.example.com"
   invitationAcceptUrl: "https://record-platform.example.com/invitations/accept"
 
@@ -36,10 +41,11 @@ storage:
     targetCPUUtilizationPercentage: 70
 
 fisco:
-  # With nonceStoreType=redis and bounded acquire wait, rolling updates hand over safely.
+  # Single-replica deployments use Recreate so the old pod releases its Redis lease first,
+  # and 35s (> 30s lease TTL) bounds failover wait if an unclean crash leaves a lease behind.
   replicaCount: 1
   nonceStoreType: redis
-  nonceLeaseAcquireTimeoutSeconds: "15"
+  nonceLeaseAcquireTimeoutSeconds: "35"
   pdb:
     enabled: false
 

@@ -189,6 +189,26 @@ test("accepts zero-finding Slither and Trivy payloads while rejecting scan error
   assert.deepEqual(extractTrivyFindings({ SchemaVersion: 2 }), []);
 
   const policy = await loadCheckedInPolicy();
+  const unknownAndSecrets = extractTrivyFindings({
+    Results: [
+      {
+        Target: "Dockerfile",
+        Vulnerabilities: [{ VulnerabilityID: "CVE-UNKNOWN", PkgName: "pkg", Severity: "UNKNOWN", Title: "unknown sev" }],
+        Secrets: [{ RuleID: "aws-secret", Severity: "HIGH", Title: "leaked secret" }],
+        Misconfigurations: [{ ID: "AVD-DS-0001", Severity: "CRITICAL", Title: "root user" }],
+      },
+    ],
+  });
+  const failClosedResult = evaluateGate({
+    policy,
+    findings: unknownAndSecrets,
+    activeScanners: ["trivy"],
+    scannerErrors: [],
+    modeOverride: "",
+    now: NOW,
+  });
+  assert.equal(failClosedResult.passed, false);
+  assert.equal(failClosedResult.totals.blockingViolations, 3);
   assert.throws(() => extractSemgrepFindings({ results: [], errors: [{ message: "parse err" }] }), /scan error/i);
   assert.throws(() => extractTrivyFindings({}), /Results/);
   assert.throws(() => extractSlitherFindings({}), /detectors/);

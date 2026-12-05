@@ -3,6 +3,7 @@ package cn.flying.fisco_bcos.config;
 import cn.flying.fisco_bcos.adapter.impl.BsnBesuFileNonceStateStore;
 import cn.flying.fisco_bcos.adapter.impl.BsnBesuNonceStateStore;
 import cn.flying.fisco_bcos.adapter.impl.BsnBesuRedisNonceStateStore;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,6 +17,27 @@ import org.web3j.crypto.Credentials;
 @Configuration
 @ConditionalOnProperty(name = "blockchain.active", havingValue = "bsn-besu")
 public class BsnBesuNonceStoreConfiguration {
+
+    /**
+     * Validate the configured nonce store type early instead of letting Spring fail later with
+     * a generic missing bean error.
+     */
+    @Bean
+    public InitializingBean nonceStoreTypeValidator(BsnBesuConfig besuConfig) {
+        return () -> validateStoreType(besuConfig.getNonce().getStoreType());
+    }
+
+    /**
+     * Reject unsupported nonce store types while treating blank or omitted values as default {@code file}.
+     */
+    public static void validateStoreType(String storeType) {
+        if (storeType == null || storeType.isBlank() || "file".equals(storeType) || "redis".equals(storeType)) {
+            return;
+        }
+        throw new IllegalArgumentException(
+                "Unsupported blockchain.bsn-besu.nonce.store-type='" + storeType + "'; expected 'file' or 'redis'"
+        );
+    }
 
     /**
      * Create the file-backed single-writer nonce store when {@code store-type=file} or omitted.

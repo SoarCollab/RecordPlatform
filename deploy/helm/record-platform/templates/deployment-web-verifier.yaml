@@ -36,6 +36,10 @@ spec:
           env:
             - name: VERIFIER_PORT
               value: {{ .Values.webVerifier.service.port | quote }}
+            - name: VERIFIER_MAX_CONCURRENT
+              value: {{ .Values.webVerifier.maxConcurrent | quote }}
+            - name: VERIFIER_MULTIPART_MAX_REQUEST_SIZE
+              value: {{ .Values.webVerifier.maxRequestSize | quote }}
           startupProbe:
             httpGet:
               path: /actuator/health

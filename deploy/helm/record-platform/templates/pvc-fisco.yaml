@@ -1,4 +1,4 @@
-{{- if and .Values.fisco.enabled .Values.fisco.persistence.enabled }}
+{{- if and .Values.fisco.enabled (eq .Values.fisco.nonceStoreType "file") .Values.fisco.persistence.enabled }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

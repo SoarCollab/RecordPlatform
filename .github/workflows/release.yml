@@ -328,7 +328,14 @@ jobs:
               [ -z "$tag" ] && continue
               docker push "$tag"
               if [ -z "$digest" ]; then
-                repo_digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$tag")"
+                tag_repo="${tag%:*}"
+                repo_digests="$(docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$tag" | awk -v r="$tag_repo" 'index($0, r "@") == 1')"
+                digest_count="$(printf '%s\n' "$repo_digests" | sed '/^$/d' | wc -l | tr -d ' ')"
+                if [ "$digest_count" != "1" ]; then
+                  echo "Expected single RepoDigest for $tag_repo, got: $repo_digests" >&2
+                  exit 1
+                fi
+                repo_digest="$(printf '%s\n' "$repo_digests" | sed '/^$/d')"
                 repo="${repo_digest%@*}"
                 digest="${repo_digest##*@}"
               fi

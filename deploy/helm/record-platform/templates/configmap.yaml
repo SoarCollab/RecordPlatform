@@ -12,8 +12,8 @@ data:
   NACOS_PORT: {{ .Values.config.nacosPort | quote }}
   REDIS_HOST: {{ .Values.config.redisHost | quote }}
   REDIS_PORT: {{ .Values.config.redisPort | quote }}
-  RABBITMQ_HOST: {{ .Values.config.rabbitmqHost | quote }}
-  RABBITMQ_PORT: {{ .Values.config.rabbitmqPort | quote }}
+  SPRING_RABBITMQ_HOST: {{ .Values.config.rabbitmqHost | quote }}
+  SPRING_RABBITMQ_PORT: {{ .Values.config.rabbitmqPort | quote }}
   RABBITMQ_QUORUM_QUEUES_ENABLED: {{ .Values.config.rabbitmqQuorumQueuesEnabled | quote }}
   S3_ENDPOINT: {{ .Values.config.s3Endpoint | quote }}
   S3_BUCKET_NAME: {{ .Values.config.s3BucketName | quote }}

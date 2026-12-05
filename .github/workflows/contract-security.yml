@@ -413,7 +413,8 @@ jobs:
               # Slither returns non-zero when detectors match; log for gate evaluator below.
               print(f"Slither scan manifest notes: {issues}")
           PYEOF
-          if [ -f slither-results/contracts.json ]; then
+          contract_count="$(python3 -c 'import json; print(len(json.load(open("slither-results/scan-manifest.json")).get("contracts", [])))')"
+          if [ "$contract_count" -gt 0 ]; then
             node tools/security/scripts/evaluate-security-gate.mjs \
               --policy tools/security/security-gate-policy.json \
               --slither slither-results/contracts.json \

@@ -30,7 +30,7 @@ COPY nginx.conf /etc/nginx/nginx.conf
 
 EXPOSE 8080
 
-# 运行阶段仅需读取静态资源，使用镜像内置的非特权用户。
-USER nginx
+# Non-privileged built-in nginx user pinned numerically for Kubernetes runAsNonRoot
+USER 101:101
 
 CMD ["nginx", "-g", "daemon off;"]

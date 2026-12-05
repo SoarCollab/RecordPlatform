@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -241,6 +242,21 @@ class BsnBesuRedisNonceStateStoreTest {
         } finally {
             store.close();
         }
+    }
+
+    @Test
+    void shouldRejectUnsupportedNonceStoreTypesEarly() {
+        assertThatCode(() -> BsnBesuNonceStoreConfiguration.validateStoreType(null)).doesNotThrowAnyException();
+        assertThatCode(() -> BsnBesuNonceStoreConfiguration.validateStoreType("  ")).doesNotThrowAnyException();
+        assertThatCode(() -> BsnBesuNonceStoreConfiguration.validateStoreType("file")).doesNotThrowAnyException();
+        assertThatCode(() -> BsnBesuNonceStoreConfiguration.validateStoreType("redis")).doesNotThrowAnyException();
+        assertThatThrownBy(() -> BsnBesuNonceStoreConfiguration.validateStoreType("Redis"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("expected 'file' or 'redis'");
+        BsnBesuConfig invalidConfig = newConfig(CHAIN_ID);
+        invalidConfig.getNonce().setStoreType("invalid");
+        assertThatThrownBy(() -> new BsnBesuNonceStoreConfiguration().nonceStoreTypeValidator(invalidConfig).afterPropertiesSet())
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static BsnBesuConfig newConfig(long chainId) {

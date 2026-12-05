@@ -1,4 +1,12 @@
 {{- if .Values.fisco.enabled }}
+{{- if eq .Values.fisco.nonceStoreType "file" }}
+{{- if not .Values.fisco.persistence.enabled }}
+{{- fail "fisco.persistence.enabled must be true when fisco.nonceStoreType=file" }}
+{{- end }}
+{{- if gt (int .Values.fisco.replicaCount) 1 }}
+{{- fail "fisco.replicaCount must be <= 1 when fisco.nonceStoreType=file" }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -7,7 +15,7 @@ metadata:
     {{- include "record-platform.componentLabels" (dict "root" . "component" "fisco") | nindent 4 }}
 spec:
   replicas: {{ .Values.fisco.replicaCount }}
-  {{- if eq .Values.fisco.nonceStoreType "file" }}
+  {{- if or (eq .Values.fisco.nonceStoreType "file") (le (int .Values.fisco.replicaCount) 1) }}
   strategy:
     type: Recreate
   {{- end }}
@@ -16,6 +24,8 @@ spec:
       {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "fisco") | nindent 6 }}
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
       labels:
         {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "fisco") | nindent 8 }}
     spec:
@@ -76,8 +86,10 @@ spec:
               mountPath: /tmp
             - name: fisco-native
               mountPath: /app/.fisco
+            {{- if eq .Values.fisco.nonceStoreType "file" }}
             - name: besu-nonce
               mountPath: {{ .Values.fisco.nonceStateDirectory }}
+            {{- end }}
           resources:
             {{- toYaml .Values.fisco.resources | nindent 12 }}
       volumes:
@@ -85,11 +97,9 @@ spec:
           emptyDir: {}
         - name: fisco-native
           emptyDir: {}
+        {{- if eq .Values.fisco.nonceStoreType "file" }}
         - name: besu-nonce
-          {{- if .Values.fisco.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ include "record-platform.fullname" . }}-fisco-nonce
-          {{- else }}
-          emptyDir: {}
-          {{- end }}
+        {{- end }}
 {{- end }}

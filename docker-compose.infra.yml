@@ -173,5 +173,8 @@ volumes:
   mysql_data:
   redis_data:
   rabbitmq_data:
+  # NOTE (MinIO -> RustFS migration): rustfs_a_data / rustfs_b_data mount at /data with
+  # RustFS's native disk format and do NOT read legacy minio_a_data / minio_b_data volumes.
+  # Existing environments must migrate objects beforehand via `aws s3 sync` or `mc mirror`.
   rustfs_a_data:
   rustfs_b_data:
