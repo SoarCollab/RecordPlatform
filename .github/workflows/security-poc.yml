@@ -2,6 +2,15 @@ name: Security PoC
 
 on:
   workflow_dispatch:
+    inputs:
+      gate_mode:
+        description: 'Security gate mode (enforce or observe rollback)'
+        required: false
+        default: 'enforce'
+        type: choice
+        options:
+          - enforce
+          - observe
   schedule:
     - cron: '0 3 * * 1'
 
@@ -194,9 +203,8 @@ jobs:
           if-no-files-found: warn
 
   security-observation-summary:
-    name: Security Observation Summary (Informational)
+    name: Security Observation & P6 Gate
     runs-on: ubuntu-latest
-    continue-on-error: true
     needs:
       - semgrep-sast
       - trivy-sca
@@ -239,6 +247,19 @@ jobs:
             --output-md security-artifacts/summary/security-poc-observation.md \
             --output-json security-artifacts/summary/security-poc-observation.json
 
+      - name: Evaluate P6 Security Gate
+        id: security_gate
+        env:
+          GATE_MODE: ${{ inputs.gate_mode || 'enforce' }}
+        run: |
+          node tools/security/scripts/evaluate-security-gate.mjs \
+            --policy tools/security/security-gate-policy.json \
+            --mode "$GATE_MODE" \
+            --semgrep security-artifacts/semgrep/semgrep.json \
+            --trivy security-artifacts/trivy/trivy.json \
+            --output-md security-artifacts/summary/security-gate.md \
+            --output-json security-artifacts/summary/security-gate.json
+
       - name: Publish step summary
         if: always()
         run: |
@@ -246,6 +267,9 @@ jobs:
             cat security-artifacts/summary/security-poc-observation.md >> "$GITHUB_STEP_SUMMARY"
           else
             echo "security-poc-observation.md 未生成，请检查上游扫描产物。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f security-artifacts/summary/security-gate.md ]; then
+            cat security-artifacts/summary/security-gate.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload observation summary artifact

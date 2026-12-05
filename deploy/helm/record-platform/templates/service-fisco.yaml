@@ -1,0 +1,17 @@
+{{- if .Values.fisco.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "record-platform.fullname" . }}-fisco
+  labels:
+    {{- include "record-platform.componentLabels" (dict "root" . "component" "fisco") | nindent 4 }}
+spec:
+  type: {{ .Values.fisco.service.type }}
+  ports:
+    - port: {{ .Values.fisco.service.port }}
+      targetPort: triple
+      protocol: TCP
+      name: triple
+  selector:
+    {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "fisco") | nindent 4 }}
+{{- end }}

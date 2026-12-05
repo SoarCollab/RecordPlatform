@@ -15,7 +15,7 @@
 ```yaml
 services:
   nacos:
-    image: nacos/nacos-server:v2.3.0
+    image: nacos/nacos-server:v2.5.5@sha256:b481c7aaec43c07536b304bb16039d2cd6de8ee45348ce4095be391bc1ccdf4f
     container_name: nacos
     ports:
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${NACOS_PORT:-8848}:8848"
@@ -72,7 +72,7 @@ services:
     restart: unless-stopped
 
   rabbitmq:
-    image: rabbitmq:3-management
+    image: rabbitmq:4.3.8-management@sha256:188a8aa3939d71770319697fc2cdd47f1e5e8f1ad450c7cab802c498ccd01afc
     container_name: rabbitmq
     ports:
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${RABBITMQ_PORT:-5672}:5672"
@@ -91,19 +91,21 @@ services:
     restart: unless-stopped
 
   minio-a:
-    image: minio/minio:RELEASE.2024-11-07T00-52-20Z
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     container_name: minio-a
     ports:
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${MINIO_A_API_PORT:-9000}:9000"
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${MINIO_A_CONSOLE_PORT:-9001}:9001"
     environment:
-      - MINIO_ROOT_USER=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
-      - MINIO_ROOT_PASSWORD=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
-    command: server /data --console-address ":9001"
+      - RUSTFS_ACCESS_KEY=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      - RUSTFS_SECRET_KEY=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      - RUSTFS_CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS in .env}
+      - RUSTFS_CONSOLE_ENABLE=true
+      - RUSTFS_VOLUMES=/data
     volumes:
       - minio_a_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9000/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -111,19 +113,21 @@ services:
     restart: unless-stopped
 
   minio-b:
-    image: minio/minio:RELEASE.2024-11-07T00-52-20Z
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     container_name: minio-b
     ports:
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${MINIO_B_API_PORT:-9010}:9000"
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${MINIO_B_CONSOLE_PORT:-9011}:9001"
     environment:
-      - MINIO_ROOT_USER=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
-      - MINIO_ROOT_PASSWORD=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
-    command: server /data --console-address ":9001"
+      - RUSTFS_ACCESS_KEY=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      - RUSTFS_SECRET_KEY=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      - RUSTFS_CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS in .env}
+      - RUSTFS_CONSOLE_ENABLE=true
+      - RUSTFS_VOLUMES=/data
     volumes:
       - minio_b_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9000/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -133,18 +137,16 @@ services:
   # ── Observability (OpenTelemetry) ──────────────────────────────────────────
 
   jaeger:
-    image: jaegertracing/all-in-one:1.68.0@sha256:6279882637ae03e70f519965d2ba5ca84cb785f4baf4f0d7237e827a37c33a42
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
     container_name: jaeger
     ports:
       - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:${JAEGER_UI_PORT:-16686}:16686"   # Jaeger UI
     expose:
       - "4317"          # OTLP gRPC (internal, used by otel-collector)
       - "4318"          # OTLP HTTP
-      - "14269"         # Admin / health
-    environment:
-      - COLLECTOR_OTLP_ENABLED=true
+      - "13133"         # OTel healthcheckv2 extension
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:14269/ || exit 1"]
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:13133/status || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -329,7 +331,7 @@ docker-compose -f docker-compose.app.yml up -d --scale backend=3
 
 在 backend 实例前使用负载均衡器（nginx, traefik）。
 
-当 `BLOCKCHAIN_ACTIVE=bsn-besu` 的实例共享同一 signer 时，禁止扩容 `fisco` 服务。固定容器名只是额外的 Compose 防误操作措施；权威 JVM 启动门禁是 `BSN_BESU_NONCE_STATE_DIRECTORY` 中按 `(chainId, signer)` 持有的独占文件锁。示例使用镜像预建权限的具名卷，使非 root `app` 用户能够写入；该卷必须持久化，并且在同一 Docker 主机上只能挂给已完成 fencing 的替代实例。若运维改成 bind/shared mount，必须先把挂载预配为镜像 `app` 用户可写，并在激活前验证 atomic move、目录 fsync 和文件锁语义。独立主机目录以及未经验证锁语义的普通远程文件系统不能提供跨主机 fencing，因此当前不支持同 signer active-active。
+当 `BLOCKCHAIN_ACTIVE=bsn-besu` 的实例共享同一 signer 且使用默认 `BSN_BESU_NONCE_STORE_TYPE=file` 时，禁止扩容 `fisco` 服务。固定容器名只是额外的 Compose 防误操作措施；权威 JVM 启动门禁是 `BSN_BESU_NONCE_STATE_DIRECTORY` 中按 `(chainId, signer)` 持有的独占文件锁。示例使用镜像预建权限的具名卷，使非 root `app` 用户能够写入；该卷必须持久化，并且在同一 Docker 主机上只能挂给已完成 fencing 的替代实例。若需要在多机或 Kubernetes 中支持滚动更新与自动故障切换，请启用分布式 `BSN_BESU_NONCE_STORE_TYPE=redis`（基于 Redis Lua 租约与单调 Fencing Token）。
 
 ## DUBBO_HOST 配置说明
 

@@ -86,14 +86,18 @@ flowchart TB
 |-----------|------------|-------------|
 | backend | 2 instances | 3+ instances |
 | storage | 2 instances | 3+ instances |
-| fisco | 1 active writer per signer | BSN Besu same-signer mode: 1 active + fenced cold standby |
+| fisco | 1 active writer per signer | BSN Besu: `BSN_BESU_NONCE_STORE_TYPE=redis` for K8s rolling updates, or file mode 1 active + fenced standby |
 | MySQL | 1 primary + 1 replica | 1 primary + 2 replicas + MHA |
 | Redis | Sentinel (3 nodes) | Cluster (6 nodes) |
-| S3 Storage | 2 nodes (A/B domains) | 3+ nodes (A/B/STANDBY) |
-| Nacos | 3 nodes | 3 nodes |
-| RabbitMQ | 3 nodes (cluster) | 3 nodes (mirrored) |
+| S3 Storage | 2 nodes (A/B domains, RustFS) | 3+ nodes (A/B/STANDBY, RustFS) |
+| Nacos | 3 nodes (2.5+) | 3 nodes (2.5+) |
+| RabbitMQ | 3 nodes (Quorum Queues) | 3 nodes (Quorum Queues + Khepri) |
 
-The `fisco` recommendation is chain-mode dependent. With `BLOCKCHAIN_ACTIVE=bsn-besu` and one local signer key, only one active writer may own that `(chainId, signer)`. It must use a durable `BSN_BESU_NONCE_STATE_DIRECTORY`; a cold standby can start only after the old writer is externally fenced and the same reliable lock/state volume is available. Do not place two same-signer instances behind a load balancer or perform a rolling update with overlap. Multi-host active-active requires different signers or a separate distributed nonce/lease design and is not supported by the file-lock gate.
+The `fisco` recommendation is chain-mode dependent. With `BLOCKCHAIN_ACTIVE=bsn-besu` and one local signer key:
+- **`BSN_BESU_NONCE_STORE_TYPE=redis` (Recommended for Kubernetes / multi-replica)**: serializes writer ownership per `(chainId, signer)` using Redis atomic Lua leases and monotonic fencing tokens, allowing safe rolling updates and automated failover across replicas.
+- **`BSN_BESU_NONCE_STORE_TYPE=file` (Default single-host compatible)**: only one active writer may own that `(chainId, signer)` using a durable `BSN_BESU_NONCE_STATE_DIRECTORY`; a cold standby can start only after the old writer is externally fenced.
+
+RabbitMQ 4.x removes Classic Mirrored Queues and declares Quorum Queues by default (`RABBITMQ_QUORUM_QUEUES_ENABLED=true`). For legacy broker rollback, explicitly set `RABBITMQ_QUORUM_QUEUES_ENABLED=false`.
 
 ### Storage Fault Domains
 

@@ -1,0 +1,30 @@
+{{- $root := . -}}
+{{- range $spec := list
+  (dict "name" "backend" "cfg" .Values.backend)
+  (dict "name" "storage" "cfg" .Values.storage)
+  (dict "name" "frontend" "cfg" .Values.frontend)
+}}
+{{- if and $spec.cfg.enabled $spec.cfg.hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "record-platform.fullname" $root }}-{{ $spec.name }}
+  labels:
+    {{- include "record-platform.componentLabels" (dict "root" $root "component" $spec.name) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "record-platform.fullname" $root }}-{{ $spec.name }}
+  minReplicas: {{ $spec.cfg.hpa.minReplicas }}
+  maxReplicas: {{ $spec.cfg.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $spec.cfg.hpa.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- end }}

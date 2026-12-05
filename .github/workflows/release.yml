@@ -283,12 +283,17 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download release bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-bundle
           path: release-bundle
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -303,13 +308,33 @@ jobs:
             docker load -i "$image"
           done
 
-      - name: Push Docker images
+      - name: Push Docker images and capture immutable digests
+        id: push_images
         run: |
-          for tag_file in release-bundle/release-images/*.tags; do
+          : > release-bundle/release-images/pushed-digests.txt
+          for component in backend verifier fisco storage frontend; do
+            tag_file="release-bundle/release-images/${component}.tags"
+            digest=""
+            repo=""
             while IFS= read -r tag; do
-              [ -n "$tag" ] && docker push "$tag"
+              [ -z "$tag" ] && continue
+              docker push "$tag"
+              if [ -z "$digest" ]; then
+                repo_digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$tag")"
+                repo="${repo_digest%@*}"
+                digest="${repo_digest##*@}"
+              fi
             done < "$tag_file"
+            echo "${component}_repo=${repo}" >> "$GITHUB_OUTPUT"
+            echo "${component}_digest=${digest}" >> "$GITHUB_OUTPUT"
+            echo "${repo}@${digest}" >> release-bundle/release-images/pushed-digests.txt
           done
+
+      - name: Sign pushed container images with Cosign (keyless OIDC)
+        run: |
+          while IFS= read -r repo_digest; do
+            [ -n "$repo_digest" ] && cosign sign --yes "$repo_digest"
+          done < release-bundle/release-images/pushed-digests.txt
 
       - name: Verify anonymous image pulls
         timeout-minutes: 30
@@ -319,6 +344,51 @@ jobs:
           python3 release-bundle/tools/ci/verify_public_images.py \
             --images-dir release-bundle/release-images \
             --owner "$IMAGE_OWNER"
+
+      - name: Generate SLSA provenance -- backend image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push_images.outputs.backend_repo }}
+          subject-digest: ${{ steps.push_images.outputs.backend_digest }}
+          push-to-registry: true
+
+      - name: Generate SLSA provenance -- verifier image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push_images.outputs.verifier_repo }}
+          subject-digest: ${{ steps.push_images.outputs.verifier_digest }}
+          push-to-registry: true
+
+      - name: Generate SLSA provenance -- fisco image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push_images.outputs.fisco_repo }}
+          subject-digest: ${{ steps.push_images.outputs.fisco_digest }}
+          push-to-registry: true
+
+      - name: Generate SLSA provenance -- storage image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push_images.outputs.storage_repo }}
+          subject-digest: ${{ steps.push_images.outputs.storage_digest }}
+          push-to-registry: true
+
+      - name: Generate SLSA provenance -- frontend image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push_images.outputs.frontend_repo }}
+          subject-digest: ${{ steps.push_images.outputs.frontend_digest }}
+          push-to-registry: true
+
+      - name: Generate SLSA provenance -- verifier jars and SBOM
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-bundle/sbom.cdx.json
+            release-bundle/platform-verifier/sdk/target/platform-verifier-sdk-0.0.2-SNAPSHOT.jar
+            release-bundle/platform-verifier/cli-verifier/target/record-platform-verifier-exec.jar
+            release-bundle/platform-verifier/web-verifier/target/platform-verifier-web.jar
+            release-bundle/platform-verifier/target/record-platform-verifier-fixture.tar.gz
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3

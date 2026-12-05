@@ -1,0 +1,206 @@
+global:
+  imageRegistry: ghcr.io/soarcollab
+  imagePullPolicy: IfNotPresent
+  imageTag: "0.0.2"
+  springProfilesActive: prod
+  timezone: Asia/Shanghai
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+config:
+  nacosHost: nacos
+  nacosPort: "8848"
+  redisHost: redis
+  redisPort: "6379"
+  rabbitmqHost: rabbitmq
+  rabbitmqPort: "5672"
+  rabbitmqQuorumQueuesEnabled: "true"
+  blockchainActive: bsn-besu
+  fileKeyEnvelopeActiveProvider: vault-transit
+  fileKeyEnvelopeActiveProviderContractVersion: "1"
+  fileKeyEnvelopeVaultMount: transit
+  fileKeyEnvelopeVaultKeyVersion: "1"
+  corsAllowedOrigins: "https://app.example.com"
+  invitationAcceptUrl: "https://app.example.com/invitations/accept"
+  otelExporterProtocol: grpc
+  otelExporterEndpoint: "http://otel-collector:4317"
+  otelTracesSampler: parentbased_traceidratio
+  otelTracesSamplerArg: "0.1"
+  otelJavaagentEnabled: "true"
+
+secrets:
+  existingSecret: record-platform-secrets
+
+externalSecrets:
+  enabled: false
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  remoteRefKey: secret/data/record-platform/prod
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+backend:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: recordplatform-backend
+    tag: ""
+  service:
+    type: ClusterIP
+    port: 8000
+  contextPath: /record-platform
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  terminationGracePeriodSeconds: 45
+  pdb:
+    enabled: true
+    minAvailable: 1
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+
+storage:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: recordplatform-storage
+    tag: ""
+  service:
+    type: ClusterIP
+    port: 8092
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  terminationGracePeriodSeconds: 60
+  pdb:
+    enabled: true
+    minAvailable: 1
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+
+fisco:
+  enabled: true
+  replicaCount: 1
+  nonceStoreType: redis
+  nonceKeyPrefix: "fisco:bsn-besu:nonce"
+  nonceLeaseTtlSeconds: "30"
+  nonceLeaseRenewIntervalSeconds: "10"
+  nonceStateDirectory: /var/lib/record-platform/besu-nonce
+  image:
+    repository: recordplatform-fisco
+    tag: ""
+  service:
+    type: ClusterIP
+    port: 8091
+  persistence:
+    enabled: false
+    size: 1Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  terminationGracePeriodSeconds: 45
+  pdb:
+    enabled: false
+    minAvailable: 1
+
+frontend:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: recordplatform-frontend
+    tag: ""
+  service:
+    type: ClusterIP
+    port: 8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  terminationGracePeriodSeconds: 20
+  pdb:
+    enabled: true
+    minAvailable: 1
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+
+webVerifier:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: recordplatform-verifier-web
+    tag: ""
+  service:
+    type: ClusterIP
+    port: 8093
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  terminationGracePeriodSeconds: 30
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: record-platform.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: frontend
+        - path: /record-platform
+          pathType: Prefix
+          service: backend
+        - path: /verify
+          pathType: Prefix
+          service: web-verifier
+  tls: []

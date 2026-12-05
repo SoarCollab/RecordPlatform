@@ -1,0 +1,17 @@
+{{- if .Values.webVerifier.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "record-platform.fullname" . }}-web-verifier
+  labels:
+    {{- include "record-platform.componentLabels" (dict "root" . "component" "web-verifier") | nindent 4 }}
+spec:
+  type: {{ .Values.webVerifier.service.type }}
+  ports:
+    - port: {{ .Values.webVerifier.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "web-verifier") | nindent 4 }}
+{{- end }}

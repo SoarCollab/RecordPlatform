@@ -86,14 +86,18 @@ flowchart TB
 |------|---------|----------|
 | backend | 2 实例 | 3+ 实例 |
 | storage | 2 实例 | 3+ 实例 |
-| fisco | 每个 signer 1 个 active writer | BSN Besu 同 signer：1 active + 已 fencing 的冷备 |
+| fisco | 每个 signer 1 个 active writer | BSN Besu：`BSN_BESU_NONCE_STORE_TYPE=redis` 支持多副本滚动更新，或 file 模式 1 active + fenced 冷备 |
 | MySQL | 1 主 + 1 从 | 1 主 + 2 从 + MHA |
 | Redis | Sentinel (3 节点) | Cluster (6 节点) |
-| S3 存储 | 2 节点 (A/B 域) | 3+ 节点 (A/B/STANDBY) |
-| Nacos | 3 节点 | 3 节点 |
-| RabbitMQ | 3 节点 (集群) | 3 节点 (镜像) |
+| S3 存储 | 2 节点 (A/B 域，RustFS) | 3+ 节点 (A/B/STANDBY，RustFS) |
+| Nacos | 3 节点 (2.5+) | 3 节点 (2.5+) |
+| RabbitMQ | 3 节点 (Quorum Queues) | 3 节点 (Quorum Queues + Khepri) |
 
-`fisco` 建议必须按链模式理解。`BLOCKCHAIN_ACTIVE=bsn-besu` 且使用同一份本地 signer key 时，一个 `(chainId, signer)` 只允许一个 active writer，并必须使用持久化的 `BSN_BESU_NONCE_STATE_DIRECTORY`。冷备只能在旧 writer 已从外部 fence 且能够使用同一个可靠锁/状态卷后启动。禁止把两个同 signer 实例放在负载均衡后，也禁止有新旧实例重叠的滚动更新。多主机 active-active 必须使用不同 signer，或另行实现分布式 nonce/租约；当前文件锁门禁不支持该拓扑。
+`fisco` 建议必须按链模式理解。`BLOCKCHAIN_ACTIVE=bsn-besu` 且使用同一份本地 signer key 时：
+- **`BSN_BESU_NONCE_STORE_TYPE=redis`（推荐 Kubernetes/多副本）**：通过 Redis 原子 Lua 租约 + 单调递增 Fencing Token 在多个 `platform-fisco` 副本间序列化同一 `(chainId, signer)` 的 writer 所有权，允许无重叠（fail-closed fencing）的滚动更新与自动故障切换。
+- **`BSN_BESU_NONCE_STORE_TYPE=file`（默认，单主机兼容）**：一个 `(chainId, signer)` 只允许一个 active writer，并必须使用持久化的 `BSN_BESU_NONCE_STATE_DIRECTORY`。冷备只能在旧 writer 已从外部 fence 且能够使用同一个可靠锁/状态卷后启动。
+
+RabbitMQ 4.x 已移除 Classic Mirrored Queues，默认通过 `RABBITMQ_QUORUM_QUEUES_ENABLED=true` 声明 Quorum Queues；迁移期间如需兼容旧版 broker，可显式设置 `RABBITMQ_QUORUM_QUEUES_ENABLED=false` 回退。
 
 ### 存储故障域
 

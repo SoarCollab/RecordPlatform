@@ -28,7 +28,7 @@
 | --- | ---: | --- |
 | REST 控制器 | 40 | `platform-backend/backend-web/src/main/java` |
 | 后端服务类 | 236 | `platform-backend/backend-service/src/main/java` |
-| 后端测试文件 | 253 | `platform-backend/**/src/test/java` |
+| 后端测试文件 | 254 | `platform-backend/**/src/test/java` |
 | 数据库迁移 | 43（V1.0.0 ~ V1.24.0） | `platform-backend/backend-web/src/main/resources/db/migration` |
 | 核心工作流 | 5 | `test.yml`、`perf-smoke.yml`、`docs.yml`、`security-poc.yml`、`docs-consistency.yml` |
 
@@ -64,8 +64,8 @@
 
 | 项目 | 当前边界 | 后续责任 |
 | --- | --- | --- |
-| `security-poc` | Semgrep、全量 Trivy、SBOM 聚合仍为 observation，不是 required | P6 统一阻断、例外和 advisory 策略 |
-| Slither | 合约变更触发并上传 SARIF，仍为信息级 | 在误报和基线稳定后评估阻断 |
+| `security-poc` | Semgrep HIGH/CRITICAL 与全量 Trivy HIGH/CRITICAL 已接入 P6 门禁（支持 `observe` 应急回滚），SBOM 与人工复核观测报告并行保留 | 统一策略 `tools/security/security-gate-policy.json`（例外与过期时间 fail-closed） |
+| Slither | 合约变更触发、上传 SARIF，并对未豁免 `High` 发现执行 P6 门禁阻断；Medium/Low 为信息级 | 由统一策略维护例外和到期审计 |
 | k6 外部环境 | 手工触发；默认 `direct-path/smoke`，不属于 PR required | 用相同 fingerprint 建立生产前基线 |
 | Pages 发布 | exact `main` 的 Deploy Docs 成功后再检查线上 HTTP 200 | 每个文档 leaf 的发布验收 |
 
@@ -78,7 +78,7 @@
 | P2 | 收口大文件直传/下载、历史 manifest、真实故障与在线文档 | 功能已完成；在线状态由发布门禁判定 | P2-1–P2-Q3 已通过 exact-main；P2-5 以合并提交的 Docs/Pages 证据为最终判据 |
 | P3 | 企业密钥治理：外部 KMS、自动轮换、运行时密码敏捷与密钥暴露收敛 | 已完成 | P3-1–P3-4 均通过独立 PR、exact-main 全量门禁与 Pages 验收 |
 | P4 | 内容寻址、隐私证明、跨链、DID/VC 与后量子探索 | 条件触发 | 仅方向性评估，不承诺日期 |
-| P6 | 统一安全策略与剩余 advisory 治理 | 预留 | 不在 P2 以局部零漏洞替代 |
+| P6 | 统一安全策略、分阶段阻断门禁与发布签名溯源 | 已完成（Wave E2 收口） | `evaluate-security-gate.mjs`、Slither High 阻断、`release.yml` Cosign + SLSA Provenance |
 
 ## 4. P0：自动化质量基线（已完成）
 
@@ -276,16 +276,14 @@ P4 不承诺实施时间；只有业务、合规或容量触发条件成立后�
 - 触发条件：监管时间表、互操作方要求或 Java provider 达到生产可用。
 - PQC 调研不能顺带改变当前 Ed25519 signed-proof 合同；迁移必须版本化并支持双轨验证窗口。
 
-## 9. P6：统一安全治理（预留）
+## 9. P6：统一安全治理（已完成）
 
-P6 接管 P2 不应扩大的剩余安全工作：
+P6 统一安全策略、例外治理与发布供应链溯源已落地（Wave E2 收口）：
 
 - 快照 `main@85a57ae847423308cf60683c6fd299d51a1650f1`（2026-08-10 14:51 CST）有 3 open、均为 Maven / Medium 的 `org.apache.commons:commons-lang3`：`platform-verifier/sdk`、`platform-verifier/cli-verifier`、`platform-verifier/web-verifier`。当前 Spring Boot BOM 将依赖解析为 3.17.0，首个 patched version 为 3.18.0；owner 为 P6 supply-chain maintenance，必须在 2026-09-30 前或下一次 release 前（取更早者）完成独立 Maven 兼容升级/复验，不在文档 PR 中混入依赖变更。实时状态以 [Dependabot live view](https://github.com/SoarCollab/RecordPlatform/security/dependabot) 为准；（注：Wave E1 已通过 `platform-bom` 将全仓统一升级至 `commons-lang3 3.21.0`，该历史告警已消除）
-- Semgrep、全量 Trivy、SBOM、Slither 与 GitHub advisory 的统一 severity/exception/expiry 模型；
-- required-check 策略和 release 阻断的分阶段升级；
-- 每个例外的 owner、理由、到期时间和替代控制。
-
-在 P6 完成前，可以准确声称指定 workspace 或指定阻断子集通过，不能声称“仓库无漏洞”或“所有安全扫描均已阻断”。
+- 统一策略与评估器：`tools/security/security-gate-policy.json` 与 `tools/security/scripts/evaluate-security-gate.mjs` 定义 Semgrep（`CRITICAL`/`HIGH`）、Trivy（`CRITICAL`/`HIGH`）和 Slither（`HIGH`）的分阶段阻断阈值与统一 exception/expiry（缺字段或已到期一律 fail-closed）；
+- `security-poc.yml` 与 `contract-security.yml`（Slither）均已接入统一门禁评估，`release.yml` 已为 5 个 OCI 容器镜像与 verifier 构建产物增加 Cosign keyless OIDC 签名和 SLSA Build Provenance (`actions/attest-build-provenance`)；
+- 每次扫描与阻断仍按策略口径与到期例外判定，不将工作区或单个门禁通过扩写为“全仓永久零漏洞”。
 
 ## 10. 依赖与存储演进原则
 

@@ -64,7 +64,7 @@ For development, you can start all infrastructure services using Docker Compose:
 # docker-compose.yml (infrastructure only)
 services:
   nacos:
-    image: nacos/nacos-server:v2.3.0
+    image: nacos/nacos-server:v2.5.5
     ports:
       - "8848:8848"
     environment:
@@ -84,30 +84,30 @@ services:
       - "6379:6379"
 
   rabbitmq:
-    image: rabbitmq:3-management
+    image: rabbitmq:4.3.8-management
     ports:
       - "5672:5672"
       - "15672:15672"
 
   minio-a:
-    image: minio/minio:RELEASE.2024-11-07T00-52-20Z
+    image: rustfs/rustfs:1.0.7
     ports:
       - "9000:9000"
       - "9001:9001"
-    command: server /data --console-address ":9001"
     environment:
-      - MINIO_ROOT_USER=${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
-      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      - RUSTFS_ACCESS_KEY=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      - RUSTFS_SECRET_KEY=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      - RUSTFS_VOLUMES=/data
 
   minio-b:
-    image: minio/minio:RELEASE.2024-11-07T00-52-20Z
+    image: rustfs/rustfs:1.0.7
     ports:
       - "9010:9000"
       - "9011:9001"
-    command: server /data --console-address ":9001"
     environment:
-      - MINIO_ROOT_USER=${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
-      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      - RUSTFS_ACCESS_KEY=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      - RUSTFS_SECRET_KEY=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      - RUSTFS_VOLUMES=/data
 ```
 
 ```bash

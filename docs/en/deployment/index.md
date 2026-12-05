@@ -6,6 +6,7 @@ Deployment and operations guide for RecordPlatform.
 
 - [Environment Setup](environment-setup) - Complete environment setup from scratch
 - [Docker Compose](docker-compose) - Container-based deployment
+- [Kubernetes (Helm)](kubernetes) - Production Helm chart and Vault ESO orchestration
 - [Production](production.md) - Production environment setup
 - [Monitoring](monitoring) - Metrics, alerts, and health checks
 - [Container releases](container-release) - Public GHCR packages and anonymous pull verification

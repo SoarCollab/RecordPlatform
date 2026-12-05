@@ -28,6 +28,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.regions.Region;
@@ -92,7 +94,10 @@ class DirectUploadLoadSmokeIT {
     private static final int PART_BYTES = 256 * 1024;
     private static final String ACCESS_KEY = "directupload";
     private static final String SECRET_KEY = "directupload-secret-2026";
-    // MinIO 官方镜像已无法匿名拉取，改用 Bitnami 归档镜像（入口点自带 setup+run.sh）。
+    // Default to RustFS; allow rollback override via -Ds3.test.provider=minio.
+    private static final String S3_PROVIDER = System.getProperty("s3.test.provider", "rustfs");
+    private static final String RUSTFS_IMAGE =
+            "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c";
     private static final String MINIO_IMAGE = "bitnamilegacy/minio:2024.11.7-debian-12-r2";
     private static final String REDIS_IMAGE = "redis:7.4.9-alpine";
     private static final String SOURCE_BUCKET = "direct-load-source";
@@ -101,15 +106,29 @@ class DirectUploadLoadSmokeIT {
     private static final String EXPIRY_SET_KEY = "storage:direct-upload:staging-expiry";
 
     @Container
-    private static final GenericContainer<?> MINIO = new GenericContainer<>(
-            DockerImageName.parse(MINIO_IMAGE))
-            .withExposedPorts(MINIO_PORT)
-            .withEnv("MINIO_ROOT_USER", ACCESS_KEY)
-            .withEnv("MINIO_ROOT_PASSWORD", SECRET_KEY)
-            .waitingFor(Wait.forHttp("/minio/health/ready")
-                    .forPort(MINIO_PORT)
-                    .forStatusCode(200)
-                    .withStartupTimeout(Duration.ofSeconds(90)));
+    private static final GenericContainer<?> MINIO = s3Container();
+
+    private static GenericContainer<?> s3Container() {
+        if ("minio".equalsIgnoreCase(S3_PROVIDER)) {
+            return new GenericContainer<>(DockerImageName.parse(MINIO_IMAGE))
+                    .withExposedPorts(MINIO_PORT)
+                    .withEnv("MINIO_ROOT_USER", ACCESS_KEY)
+                    .withEnv("MINIO_ROOT_PASSWORD", SECRET_KEY)
+                    .waitingFor(Wait.forHttp("/minio/health/ready")
+                            .forPort(MINIO_PORT)
+                            .forStatusCode(200)
+                            .withStartupTimeout(Duration.ofSeconds(90)));
+        }
+        return new GenericContainer<>(DockerImageName.parse(RUSTFS_IMAGE))
+                .withExposedPorts(MINIO_PORT)
+                .withEnv("RUSTFS_ACCESS_KEY", ACCESS_KEY)
+                .withEnv("RUSTFS_SECRET_KEY", SECRET_KEY)
+                .withEnv("RUSTFS_VOLUMES", "/data")
+                .waitingFor(Wait.forHttp("/health")
+                        .forPort(MINIO_PORT)
+                        .forStatusCode(200)
+                        .withStartupTimeout(Duration.ofSeconds(90)));
+    }
 
     @Container
     private static final GenericContainer<?> REDIS = new GenericContainer<>(
@@ -691,9 +710,12 @@ class DirectUploadLoadSmokeIT {
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(ACCESS_KEY, SECRET_KEY)))
                 .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
+                .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
+                .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
                 .httpClientBuilder(ApacheHttpClient.builder()
                         .connectionTimeout(Duration.ofSeconds(2))
-                        .socketTimeout(Duration.ofSeconds(15)))
+                        .socketTimeout(Duration.ofSeconds(15))
+                        .expectContinueEnabled(false))
                 .build();
     }
 

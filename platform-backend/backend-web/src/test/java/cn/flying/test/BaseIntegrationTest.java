@@ -100,17 +100,20 @@ public abstract class BaseIntegrationTest {
             .withReuse(true);
 
     @Container
-    static RabbitMQContainer rabbitmq = new RabbitMQContainer(DockerImageName.parse("rabbitmq:3.12-management-alpine"))
+    static RabbitMQContainer rabbitmq = new RabbitMQContainer(
+            DockerImageName.parse("rabbitmq:4.3.8-management@sha256:188a8aa3939d71770319697fc2cdd47f1e5e8f1ad450c7cab802c498ccd01afc")
+                    .asCompatibleSubstituteFor("rabbitmq"))
             .withReuse(true);
 
-    // MinIO 官方镜像已从 Docker Hub 移除匿名拉取（仓库需登录），改用 Bitnami 归档镜像；
-    // 该镜像入口点自带 setup+run.sh，不能再传 `server /data` 参数。
+    // Replace EOL MinIO with pinned RustFS (non-root rustfs UID 10001, /health endpoint).
     @Container
-    static GenericContainer<?> minio = new GenericContainer<>(DockerImageName.parse("bitnamilegacy/minio:2024.11.7-debian-12-r2"))
+    static GenericContainer<?> minio = new GenericContainer<>(
+            DockerImageName.parse("rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c"))
             .withExposedPorts(MINIO_PORT)
-            .withEnv("MINIO_ROOT_USER", MINIO_ACCESS_KEY)
-            .withEnv("MINIO_ROOT_PASSWORD", MINIO_SECRET_KEY)
-            .waitingFor(Wait.forHttp("/minio/health/ready")
+            .withEnv("RUSTFS_ACCESS_KEY", MINIO_ACCESS_KEY)
+            .withEnv("RUSTFS_SECRET_KEY", MINIO_SECRET_KEY)
+            .withEnv("RUSTFS_VOLUMES", "/data")
+            .waitingFor(Wait.forHttp("/health")
                     .forPort(MINIO_PORT)
                     .withStartupTimeout(Duration.ofSeconds(60)))
             .withReuse(true);

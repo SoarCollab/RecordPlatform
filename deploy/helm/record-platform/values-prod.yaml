@@ -1,0 +1,79 @@
+global:
+  springProfilesActive: prod
+
+externalSecrets:
+  enabled: true
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  remoteRefKey: secret/data/record-platform/prod
+
+backend:
+  replicaCount: 3
+  pdb:
+    enabled: true
+    minAvailable: 2
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+
+storage:
+  replicaCount: 3
+  pdb:
+    enabled: true
+    minAvailable: 2
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+
+fisco:
+  # With nonceStoreType=redis, replicas share distributed Redis Lua leases and fencing tokens
+  replicaCount: 2
+  nonceStoreType: redis
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+frontend:
+  replicaCount: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+
+webVerifier:
+  replicaCount: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "128m"
+  hosts:
+    - host: record-platform.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: frontend
+        - path: /record-platform
+          pathType: Prefix
+          service: backend
+        - path: /verify
+          pathType: Prefix
+          service: web-verifier
+  tls:
+    - secretName: record-platform-tls
+      hosts:
+        - record-platform.example.com

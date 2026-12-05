@@ -1,0 +1,82 @@
+{{- if .Values.fisco.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "record-platform.fullname" . }}-fisco
+  labels:
+    {{- include "record-platform.componentLabels" (dict "root" . "component" "fisco") | nindent 4 }}
+spec:
+  replicas: {{ .Values.fisco.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "fisco") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "fisco") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "record-platform.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.fisco.terminationGracePeriodSeconds }}
+      containers:
+        - name: fisco
+          image: {{ include "record-platform.image" (dict "root" . "image" .Values.fisco.image) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: triple
+              containerPort: {{ .Values.fisco.service.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "record-platform.fullname" . }}-config
+            - secretRef:
+                name: {{ include "record-platform.secretName" . }}
+                optional: true
+          env:
+            - name: DUBBO_HOST
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: DUBBO_FISCO_PORT
+              value: {{ .Values.fisco.service.port | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: record-platform-fisco
+          startupProbe:
+            tcpSocket:
+              port: triple
+            failureThreshold: 30
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: triple
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            tcpSocket:
+              port: triple
+            periodSeconds: 10
+            timeoutSeconds: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: fisco-native
+              mountPath: /app/.fisco
+            - name: besu-nonce
+              mountPath: {{ .Values.fisco.nonceStateDirectory }}
+          resources:
+            {{- toYaml .Values.fisco.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: fisco-native
+          emptyDir: {}
+        - name: besu-nonce
+          emptyDir: {}
+{{- end }}

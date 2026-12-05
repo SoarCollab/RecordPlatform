@@ -122,9 +122,8 @@ jobs:
           if-no-files-found: error
 
   slither:
-    name: Slither Analysis (Informational)
+    name: Slither Security Gate
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -384,6 +383,17 @@ jobs:
               f"(High={len(findings['High'])}, Medium={len(findings['Medium'])}, Low={len(findings['Low'])}, Issues={len(issues)})"
           )
           PYEOF
+
+      - name: Evaluate Slither Security Gate
+        run: |
+          node tools/security/scripts/evaluate-security-gate.mjs \
+            --policy tools/security/security-gate-policy.json \
+            --slither slither-results/contracts.json \
+            --output-md slither-results/slither-gate.md \
+            --output-json slither-results/slither-gate.json
+          if [ -f slither-results/slither-gate.md ]; then
+            cat slither-results/slither-gate.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload artifacts
         if: always()
