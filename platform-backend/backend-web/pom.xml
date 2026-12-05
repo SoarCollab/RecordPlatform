@@ -12,7 +12,7 @@
     <description>backend-web</description>
 
     <properties>
-        <poi.version>5.5.1</poi.version>
+        <poi.version>6.0.0</poi.version>
     </properties>
 
     <dependencies>
