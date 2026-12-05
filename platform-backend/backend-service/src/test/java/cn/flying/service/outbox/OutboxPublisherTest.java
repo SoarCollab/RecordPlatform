@@ -78,7 +78,9 @@ class OutboxPublisherTest {
         assertThat(claimed.get(0).getStatus()).isEqualTo(OutboxEvent.STATUS_CLAIMED);
         assertThat(claimed.get(0).getClaimToken()).isNotBlank();
         assertThat(claimed.get(0).getClaimedAt()).isNotNull();
+        assertThat(claimed.get(0).getClaimedAt().getTime() % 1000L).isZero();
         assertThat(claimed.get(0).getLeaseUntil()).isAfter(claimed.get(0).getClaimedAt());
+        assertThat(claimed.get(0).getLeaseUntil().getTime() % 1000L).isZero();
 
         verify(outboxMapper).reclaimExpiredLeases(eq(1L), any(Date.class), eq(5));
         verify(outboxMapper).claimEventsByIds(eq(List.of("evt-1")), eq(claimed.get(0).getClaimToken()), any(Date.class), any(Date.class));

@@ -118,7 +118,8 @@ public class OutboxPublisher {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<OutboxEvent> claimPendingEventsForTenant(Long tenantId) {
-        Date now = new Date();
+        // Truncate to whole seconds so MySQL DATETIME(0) never rounds next_attempt_at above now
+        Date now = new Date((System.currentTimeMillis() / 1000L) * 1000L);
         int reclaimed = outboxMapper.reclaimExpiredLeases(tenantId, now, MAX_RETRIES);
         if (reclaimed > 0) {
             log.warn("Reclaimed {} expired outbox leases for tenant {}", reclaimed, tenantId);
