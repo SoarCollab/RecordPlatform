@@ -124,15 +124,14 @@ BSN Besu raw writes reserve nonces per canonical signer from the node's `PENDING
 | `KNIFE4J_USERNAME` | Knife4j/Swagger UI username | required, no default |
 | `KNIFE4J_PASSWORD` | Knife4j/Swagger UI password | required, no default |
 
-### APM Configuration (Optional)
+### Telemetry Configuration (Optional)
 
-SkyWalking integration for distributed tracing:
+OpenTelemetry Java Agent integration for distributed tracing and metrics (see [Monitoring Guide](../deployment/monitoring.md) for details):
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `SW_AGENT_COLLECTOR_BACKEND_SERVICES` | SkyWalking OAP collector | localhost:11800 |
-| `SW_AGENT_NAME` | Service name in SkyWalking | record-platform |
-| `SW_JDBC_TRACE_SQL_PARAMETERS` | Trace SQL parameters | true |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | OTLP transport protocol | grpc |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP Collector endpoint | http://localhost:4317 |
 
 ## Profile Configuration
 

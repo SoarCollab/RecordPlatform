@@ -239,6 +239,27 @@ class DocumentationEvidenceConsistencyTest(unittest.TestCase):
 
         self.assertTrue(any("source .env" in issue for issue in result.issues), result.issues)
 
+    def test_runtime_versions_validate_platform_bom_inheritance(self) -> None:
+        """Require platform-bom Spring Boot parent and consistent module BOM inheritance."""
+        self.copy_file("platform-bom/pom.xml")
+        for rel_path in check_consistency.PLATFORM_MODULE_POMS:
+            self.copy_file(rel_path)
+        self.copy_file("platform-frontend/package.json")
+
+        result = check_consistency.CheckResult("versions")
+        versions = check_consistency.collect_runtime_versions(self.temp_root, result)
+        self.assertIsNotNone(versions)
+        self.assertEqual([], result.issues)
+
+        bad_pom = self.temp_root / "platform-api/pom.xml"
+        bad_pom.write_text(
+            bad_pom.read_text(encoding="utf-8").replace("0.0.2-SNAPSHOT", "0.0.1-SNAPSHOT", 1),
+            encoding="utf-8",
+        )
+        drift_result = check_consistency.CheckResult("versions")
+        self.assertIsNone(check_consistency.collect_runtime_versions(self.temp_root, drift_result))
+        self.assertTrue(any("mismatch" in issue for issue in drift_result.issues), drift_result.issues)
+
 
 if __name__ == "__main__":
     unittest.main()

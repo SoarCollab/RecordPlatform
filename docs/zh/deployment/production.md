@@ -29,10 +29,10 @@ RecordPlatform 在 `scripts/` 目录提供现成的脚本。
 ### 启动所有服务（生产环境）
 
 ```bash
-./scripts/start.sh start all --skywalking --profile=prod
+./scripts/start.sh start all --otel --profile=prod
 ```
 
-按正确顺序启动所有服务并挂载 SkyWalking Agent。
+按正确顺序启动所有服务并挂载 OpenTelemetry Java Agent。
 
 ### 生产密钥包封
 
@@ -49,12 +49,12 @@ Redis 必须启用生产认证、传输保护、最小权限、高可用和适�
 ### 启动单个服务
 
 ```bash
-./scripts/start.sh start <service> --skywalking --profile=prod
+./scripts/start.sh start <service> --otel --profile=prod
 
 # 示例
-./scripts/start.sh start storage --skywalking --profile=prod
-./scripts/start.sh start fisco --skywalking --profile=prod
-./scripts/start.sh start backend --skywalking --profile=prod
+./scripts/start.sh start storage --otel --profile=prod
+./scripts/start.sh start fisco --otel --profile=prod
+./scripts/start.sh start backend --otel --profile=prod
 ```
 
 ### 停止所有服务

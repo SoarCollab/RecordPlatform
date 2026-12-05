@@ -31,6 +31,7 @@ jobs:
 
       - name: Build all Java modules
         run: |
+          mvn -f platform-bom/pom.xml install -N -q
           mvn -f platform-api/pom.xml clean install -DskipTests -q
           mvn -f platform-verifier/pom.xml clean install -q
           mvn -f platform-backend/pom.xml clean package -DskipTests -q

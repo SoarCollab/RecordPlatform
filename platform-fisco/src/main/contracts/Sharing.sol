@@ -7,8 +7,6 @@ import "./Storage.sol";
 // share expiry is an explicit time-based business rule and not a randomness source.
 // slither-disable-start timestamp
 contract Sharing is Storage {
-    address private operator;
-
     // 分享信息结构体
     struct ShareInfo {
         string uploader;        // 分享者
@@ -59,21 +57,6 @@ contract Sharing is Storage {
         uint256 recordedTime
     );
 
-    // 平台操作员变更事件
-    event OperatorTransferred(address previousOperator, address newOperator);
-
-    // 初始化平台操作员为合约部署账户
-    constructor() {
-        operator = msg.sender;
-        emit OperatorTransferred(address(0), operator);
-    }
-
-    // 限制分享管理操作只能由平台操作员账户发起
-    modifier onlyOperator() {
-        require(msg.sender == operator, "Only platform operator");
-        _;
-    }
-
     /**
      * 返回可由链外注册表严格核对的稳定合约名称和语义版本。
      */
@@ -83,14 +66,7 @@ contract Sharing is Storage {
         override
         returns (string memory contractName, string memory semanticVersion)
     {
-        return ("Sharing", "2.0.0");
-    }
-
-    // 转移平台操作员权限
-    function transferOperator(address newOperator) public onlyOperator {
-        require(newOperator != address(0), "Operator cannot be zero address");
-        emit OperatorTransferred(operator, newOperator);
-        operator = newOperator;
+        return ("Sharing", "2.1.0");
     }
 
     // 存储 Merkle 批量存证根（不写入普通文件映射）

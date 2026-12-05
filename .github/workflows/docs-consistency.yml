@@ -22,6 +22,9 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - name: Install platform-bom
+        run: mvn -f platform-bom/pom.xml install -N -q
+
       - name: Install platform-api
         run: mvn -f platform-api/pom.xml clean install -DskipTests -q
 

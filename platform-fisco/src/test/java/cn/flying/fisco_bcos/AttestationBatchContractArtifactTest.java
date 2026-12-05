@@ -14,20 +14,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AttestationBatchContractArtifactTest {
 
     /**
-     * 验证两份合约源同步且运行时 ABI 已包含用于响应丢失恢复的 getter。
+     * 验证单一规范合约源包含 getter 且运行时 ABI 已包含用于响应丢失恢复的 getter。
      */
     @Test
     void sharingContractSourcesAndAbi_shouldExposeAttestationBatchGetter() throws Exception {
         String runtimeSource = Files.readString(modulePath("src/main/contracts/Sharing.sol"));
-        String deploySource = Files.readString(modulePath("contract/Sharing.sol"));
+        String storageSource = Files.readString(modulePath("src/main/contracts/Storage.sol"));
 
-        assertThat(runtimeSource).isEqualTo(deploySource);
+        assertThat(Files.exists(modulePath("contract/Sharing.sol"))).isFalse();
+        assertThat(Files.exists(modulePath("contract/Storage.sol"))).isFalse();
         assertThat(runtimeSource).contains("function getAttestationBatch(");
         assertThat(runtimeSource)
                 .contains("bytes(attestationBatches[tenantId][batchId].batchNo).length == 0")
                 .contains("exists = bytes(batch.batchNo).length > 0")
                 .doesNotContain("recordedTime == 0", "recordedTime != 0");
         assertThat(ContractConstants.SharingAbi).contains("\"name\":\"getAttestationBatch\"");
+        assertThat(storageSource)
+                .contains("modifier onlyOperator()")
+                .contains("function storeFile(")
+                .contains("function deleteFile(")
+                .contains("function deleteFiles(")
+                .containsPattern("function\\s+storeFile\\([^)]*\\)\\s*public\\s+onlyOperator")
+                .containsPattern("function\\s+deleteFile\\([^)]*\\)\\s*public\\s+onlyOperator")
+                .containsPattern("function\\s+deleteFiles\\([^)]*\\)\\s*public\\s+onlyOperator");
+        assertThat(ContractConstants.StorageAbi).contains("\"name\":\"transferOperator\"");
     }
 
     /**
@@ -74,20 +84,18 @@ class AttestationBatchContractArtifactTest {
     }
 
     /**
-     * 依据 ACTIVE catalog 断言源码返回值、继承修饰符和打包 ABI 双字符串输出。
+     * 依据 ACTIVE catalog 断言单一规范源码返回值、继承修饰符和打包 ABI 双字符串输出。
      */
     private void assertStableRegistryIdentity(
             ContractArtifactCatalog.ContractArtifact artifact,
             ContractFingerprintService fingerprintService
     ) throws Exception {
-        assertThat(artifact.sourcePaths()).hasSize(2);
-        String deploySource = Files.readString(repositoryPath(artifact.sourcePaths().get(0)));
-        String runtimeSource = Files.readString(repositoryPath(artifact.sourcePaths().get(1)));
+        assertThat(artifact.sourcePaths()).hasSize(1);
+        String runtimeSource = Files.readString(repositoryPath(artifact.sourcePaths().get(0)));
         String expectedReturn = "return (\"" + artifact.contractName()
                 + "\", \"" + artifact.semanticVersion() + "\")";
 
         assertThat(runtimeSource)
-                .isEqualTo(deploySource)
                 .contains("function contractIdentity()")
                 .contains(expectedReturn);
         if ("Storage".equals(artifact.contractName())) {

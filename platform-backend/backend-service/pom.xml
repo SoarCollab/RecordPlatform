@@ -11,11 +11,6 @@
     <name>backend-service</name>
     <description>backend-service</description>
 
-    <properties>
-        <java.version>21</java.version>
-        <resilience4j.version>2.4.0</resilience4j.version>
-    </properties>
-
     <dependencies>
         <dependency>
             <groupId>cn.flying</groupId>

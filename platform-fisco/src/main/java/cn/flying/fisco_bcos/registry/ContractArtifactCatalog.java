@@ -28,7 +28,7 @@ public record ContractArtifactCatalog(
      * @param status 生命周期状态
      * @param effectiveAt 生效时间
      * @param upgradeStrategy 升级策略
-     * @param sourcePaths 双份 Solidity 源路径
+     * @param sourcePaths 规范 Solidity 源路径列表
      * @param sourceSha256 规范化源码指纹
      * @param abiPath ABI 路径
      * @param abiSha256 canonical ABI 指纹

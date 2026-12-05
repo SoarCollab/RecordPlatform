@@ -243,6 +243,7 @@ export default withMermaid(
                   },
                   { text: "安全设计", link: "/zh/architecture/security" },
                   { text: "文件版本链", link: "/zh/architecture/file-version-chain" },
+                  { text: "代码演进指南", link: "/zh/architecture/code-evolution" },
                 ],
               },
             ],

@@ -12,12 +12,7 @@
     <description>backend-web</description>
 
     <properties>
-        <java.version>21</java.version>
         <poi.version>5.5.1</poi.version>
-        <logstash.encoder.version>9.0</logstash.encoder.version>
-        <skywalking.version>9.8.0</skywalking.version>
-        <spring-cloud-alibaba-dependencies.version>2025.1.0.0</spring-cloud-alibaba-dependencies.version>
-        <spring-cloud.version>2025.1.4</spring-cloud.version>
     </properties>
 
     <dependencies>
@@ -128,19 +123,6 @@
         <dependency>
             <groupId>net.logstash.logback</groupId>
             <artifactId>logstash-logback-encoder</artifactId>
-            <version>${logstash.encoder.version}</version>
-        </dependency>
-
-        <!-- SkyWalking toolkit for traceId access and logback %tid -->
-        <dependency>
-            <groupId>org.apache.skywalking</groupId>
-            <artifactId>apm-toolkit-trace</artifactId>
-            <version>${skywalking.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.skywalking</groupId>
-            <artifactId>apm-toolkit-logback-1.x</artifactId>
-            <version>${skywalking.version}</version>
         </dependency>
 
         <!-- Flyway 数据库迁移 -->
@@ -165,8 +147,7 @@
 
     <dependencyManagement>
         <dependencies>
-            <!-- Spring Cloud 官方 BOM 必须放在 SCA 之前：SCA 2025.1.0.0 携带的 Cloud 5.0.0
-                 只声明兼容 Boot 4.0.x，2025.1.2+ 才包含 4.1.x。 -->
+            <!-- Spring Cloud BOM must be imported before Spring Cloud Alibaba BOM -->
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
                 <artifactId>spring-cloud-dependencies</artifactId>
@@ -181,7 +162,6 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
-            <!-- Jackson version managed by Spring Boot BOM -->
         </dependencies>
     </dependencyManagement>
 

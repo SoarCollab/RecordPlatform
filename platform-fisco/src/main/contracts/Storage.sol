@@ -5,6 +5,8 @@ pragma solidity ^0.8.11;
 // uploadTime is persisted as business state rather than used for miner-sensitive branching.
 // slither-disable-start timestamp
 contract Storage {
+    address private operator;
+
     // 文件结构体
     struct File {
         string fileName;
@@ -36,6 +38,17 @@ contract Storage {
     // 删除文件事件
     event FileDeleted(string uploader, bytes32 fileHash);
     event FilesDeleted(string uploader, bytes32[] fileHashes);
+    event OperatorTransferred(address previousOperator, address newOperator);
+
+    constructor() {
+        operator = msg.sender;
+        emit OperatorTransferred(address(0), operator);
+    }
+
+    modifier onlyOperator() {
+        require(msg.sender == operator, "Only platform operator");
+        _;
+    }
 
     /**
      * 返回可由链外注册表严格核对的稳定合约名称和语义版本。
@@ -46,7 +59,16 @@ contract Storage {
         virtual
         returns (string memory contractName, string memory semanticVersion)
     {
-        return ("Storage", "1.0.0");
+        return ("Storage", "2.0.0");
+    }
+
+    /**
+     * 转移平台操作员权限。
+     */
+    function transferOperator(address newOperator) public onlyOperator {
+        require(newOperator != address(0), "Operator cannot be zero address");
+        emit OperatorTransferred(operator, newOperator);
+        operator = newOperator;
     }
     
     // 生成文件hash
@@ -117,7 +139,7 @@ contract Storage {
         string memory uploader,
         string memory content,
         string memory param
-    ) public returns (bytes32) {
+    ) public onlyOperator returns (bytes32) {
         require(bytes(fileName).length > 0, "File name cannot be empty");
         require(bytes(uploader).length > 0, "Uploader name cannot be empty");
         require(bytes(content).length > 0, "File content cannot be empty");
@@ -205,6 +227,7 @@ contract Storage {
     // 删除单个文件
     function deleteFile(string memory uploader, bytes32 fileHash) 
         public 
+        onlyOperator 
         returns (bool) 
     {
         require(bytes(uploader).length > 0, "Uploader name cannot be empty");
@@ -230,6 +253,7 @@ contract Storage {
     // 批量删除文件
     function deleteFiles(string memory uploader, bytes32[] memory fileHashes) 
         public 
+        onlyOperator 
         returns (bool) 
     {
         require(bytes(uploader).length > 0, "Uploader name cannot be empty");

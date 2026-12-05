@@ -350,8 +350,6 @@ After verification, enable the agent:
 ./scripts/start.sh start --otel all
 ```
 
-> `--otel` and `--skywalking` are mutually exclusive and cannot be enabled simultaneously.
-
 ### Configuration
 
 | Environment Variable | Default | Description |
@@ -470,26 +468,6 @@ Both endpoints require the admin role and derive the tenant from the authenticat
 | `GET /api/v1/admin/attestation-batches/production/status` | Read feature state, effective limits, candidate backlog, and due batches |
 
 Rollout order: apply Flyway migrations first, deploy with `enabled=false`, inspect status and metrics, then enable one environment at a time. To roll back application behavior, set `enabled=false`; retain the candidate table and leaf evidence columns because deleting them could discard audit state or break already-created batches.
-
-## SkyWalking Integration
-
-### Configuration
-
-The deployment scripts automatically configure SkyWalking agent:
-
-```bash
-SKYWALKING_OPTS="-javaagent:/path/to/skywalking-agent.jar \
-  -Dskywalking.agent.service_name=platform-backend \
-  -Dskywalking.collector.backend_service=skywalking-oap:11800"
-```
-
-### Distributed Tracing
-
-SkyWalking provides:
-- Request tracing across services
-- Slow query detection
-- Service dependency mapping
-- Error tracking
 
 ## Log Aggregation
 

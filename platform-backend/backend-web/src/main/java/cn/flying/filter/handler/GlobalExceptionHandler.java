@@ -5,13 +5,13 @@ import cn.flying.common.constant.Result;
 import cn.flying.common.constant.ResultEnum;
 import cn.flying.common.exception.GeneralException;
 import cn.flying.common.exception.RetryableException;
+import cn.flying.common.util.Const;
 import cn.flying.common.util.ErrorPayloadFactory;
 import cn.flying.common.util.SensitiveDataMasker;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.skywalking.apm.toolkit.trace.TraceContext;
 import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -48,6 +48,9 @@ import java.util.stream.Collectors;
 @ResponseBody
 @Slf4j
 public class GlobalExceptionHandler {
+
+    private static final String MDC_OTEL_TRACE_ID = "trace_id";
+    private static final String ZERO_OTEL_TRACE_ID = "00000000000000000000000000000000";
 
     /**
      * 处理缺失必填请求参数（如 @RequestParam 缺失）。
@@ -411,14 +414,14 @@ public class GlobalExceptionHandler {
     }
 
     private String currentTraceId() {
-        try {
-            String swTraceId = TraceContext.traceId();
-            if (!"N/A".equalsIgnoreCase(swTraceId) && !swTraceId.isEmpty()) {
-                return swTraceId;
-            }
-        } catch (Throwable ignored) {
-            // SkyWalking agent/toolkit not present
+        String traceId = MDC.get(Const.TRACE_ID);
+        if (traceId != null && !traceId.isEmpty()) {
+            return traceId;
         }
-        return MDC.get("traceId");
+        String otelTraceId = MDC.get(MDC_OTEL_TRACE_ID);
+        if (otelTraceId == null || otelTraceId.isBlank() || ZERO_OTEL_TRACE_ID.equals(otelTraceId)) {
+            return null;
+        }
+        return otelTraceId;
     }
 }

@@ -13,6 +13,7 @@
 
     <!-- Reactor module order: shared API first, then providers, then consumer -->
     <modules>
+        <module>platform-bom</module>
         <module>platform-api</module>
         <module>platform-verifier</module>
         <module>platform-fisco</module>

@@ -48,7 +48,7 @@ class ContractRegistryServiceTest {
     private static final String STORAGE_TRANSACTION = "0x" + "b".repeat(64);
     private static final long SHARING_BLOCK = 101L;
     private static final long STORAGE_BLOCK = 102L;
-    private static final String DEPLOYMENT_EFFECTIVE_AT = "2026-07-13T00:30:00Z";
+    private static final String DEPLOYMENT_EFFECTIVE_AT = "2026-12-05T00:30:00Z";
 
     @Mock
     private Client client;
@@ -123,16 +123,16 @@ class ContractRegistryServiceTest {
                         eq(client),
                         eq(SHARING_ADDRESS),
                         anyString()))
-                .thenReturn(new ContractIdentityProbe.ContractIdentity("Sharing", "2.0.0"));
+                .thenReturn(new ContractIdentityProbe.ContractIdentity("Sharing", "2.1.0"));
         lenient().when(identityProbe.inspectFisco(
                         eq(client),
                         eq(STORAGE_ADDRESS),
                         anyString()))
-                .thenReturn(new ContractIdentityProbe.ContractIdentity("Storage", "1.0.0"));
+                .thenReturn(new ContractIdentityProbe.ContractIdentity("Storage", "2.0.0"));
         lenient().when(identityProbe.inspectBesu(web3j, SHARING_ADDRESS))
-                .thenReturn(new ContractIdentityProbe.ContractIdentity("Sharing", "2.0.0"));
+                .thenReturn(new ContractIdentityProbe.ContractIdentity("Sharing", "2.1.0"));
         lenient().when(identityProbe.inspectBesu(web3j, STORAGE_ADDRESS))
-                .thenReturn(new ContractIdentityProbe.ContractIdentity("Storage", "1.0.0"));
+                .thenReturn(new ContractIdentityProbe.ContractIdentity("Storage", "2.0.0"));
         lenient().when(deploymentReceiptProbe.inspectFisco(client, SHARING_TRANSACTION))
                 .thenReturn(new ContractDeploymentReceiptProbe.DeploymentReceipt(
                         SHARING_TRANSACTION,
@@ -190,18 +190,18 @@ class ContractRegistryServiceTest {
 
         service.initialize();
 
-        assertThat(service.getActiveEntry("Sharing").semanticVersion()).isEqualTo("2.0.0");
+        assertThat(service.getActiveEntry("Sharing").semanticVersion()).isEqualTo("2.1.0");
         assertThat(service.getActiveEntry("Sharing").status()).isEqualTo("ACTIVE");
     }
 
     /**
-     * 验证两个文本写法指向同一文件时不能伪装成双份源码证据。
+     * 验证两个文本写法指向同一文件时不能通过规范路径去重检查。
      */
     @Test
     void shouldRejectDuplicateNormalizedSourcePaths() throws IOException {
         Path catalogPath = writeCatalogWithReplacement(
-                "platform-fisco/src/main/contracts/Sharing.sol",
-                "./platform-fisco/contract/Sharing.sol");
+                "\"platform-fisco/src/main/contracts/Sharing.sol\"",
+                "\"platform-fisco/src/main/contracts/Sharing.sol\", \"./platform-fisco/src/main/contracts/Sharing.sol\"");
         ContractRegistryProperties properties = new ContractRegistryProperties();
         properties.setCatalogLocation(catalogPath.toUri().toString());
         service = newService(properties);
@@ -217,8 +217,8 @@ class ContractRegistryServiceTest {
     @Test
     void shouldRejectNonRfc3339ArtifactEffectiveAt() throws IOException {
         Path catalogPath = writeCatalogWithReplacement(
-                "2026-07-13T00:00:00Z",
-                "2026-07-13 00:00:00+00:00");
+                "2026-12-05T00:00:00Z",
+                "2026-12-05 00:00:00+00:00");
         ContractRegistryProperties properties = new ContractRegistryProperties();
         properties.setCatalogLocation(catalogPath.toUri().toString());
         service = newService(properties);
@@ -288,7 +288,7 @@ class ContractRegistryServiceTest {
     @Test
     void shouldRejectPackagedRuntimeFingerprintDrift() throws IOException {
         Path catalogPath = writeCatalogWithReplacement(
-                "sha256:1d3ab92fcecd2984920b195bcf432e4ccf446a4ec33c1c092da1581c19a5dc41",
+                "sha256:628c6eb3af21338bdda6a690aa4ec33c7ff334579dbfe586d2c4ccf19c5a95b9",
                 "sha256:" + "0".repeat(64));
         ContractRegistryProperties properties = new ContractRegistryProperties();
         properties.setCatalogLocation(catalogPath.toUri().toString());
@@ -498,9 +498,9 @@ class ContractRegistryServiceTest {
         environment.setProperty("blockchain.bsn-fisco.contracts.sharing", bsnSharing);
         environment.setProperty("blockchain.bsn-fisco.contracts.storage", bsnStorage);
         when(identityProbe.inspectFisco(eq(client), eq(bsnSharing), anyString()))
-                .thenReturn(new ContractIdentityProbe.ContractIdentity("Sharing", "2.0.0"));
+                .thenReturn(new ContractIdentityProbe.ContractIdentity("Sharing", "2.1.0"));
         when(identityProbe.inspectFisco(eq(client), eq(bsnStorage), anyString()))
-                .thenReturn(new ContractIdentityProbe.ContractIdentity("Storage", "1.0.0"));
+                .thenReturn(new ContractIdentityProbe.ContractIdentity("Storage", "2.0.0"));
         when(client.getCode(bsnSharing)).thenReturn(codeResponse);
         when(client.getCode(bsnStorage)).thenReturn(storageCodeResponse);
         when(deploymentReceiptProbe.inspectFisco(client, SHARING_TRANSACTION))
@@ -561,7 +561,7 @@ class ContractRegistryServiceTest {
     @Test
     void shouldRejectIdentityMismatchWithoutPartialPublication() {
         when(identityProbe.inspectFisco(eq(client), eq(STORAGE_ADDRESS), anyString()))
-                .thenReturn(new ContractIdentityProbe.ContractIdentity("Sharing", "2.0.0"));
+                .thenReturn(new ContractIdentityProbe.ContractIdentity("Sharing", "2.1.0"));
 
         assertThatThrownBy(service::initialize)
                 .isInstanceOf(IllegalStateException.class)
@@ -606,7 +606,7 @@ class ContractRegistryServiceTest {
     @Test
     void shouldUseCompleteDeploymentEvidenceEffectiveAt() {
         ContractRegistryProperties properties = completeDeploymentProperties(
-                "2026-07-13T08:30:00+08:00");
+                "2026-12-05T08:30:00+08:00");
         service = newService(properties);
 
         service.initialize();
@@ -615,7 +615,7 @@ class ContractRegistryServiceTest {
         assertThat(sharing.deploymentTransactionHash())
                 .isEqualTo("0x" + "a".repeat(64));
         assertThat(sharing.deploymentBlockNumber()).isEqualTo(101L);
-        assertThat(sharing.effectiveAt()).isEqualTo("2026-07-13T00:30:00Z");
+        assertThat(sharing.effectiveAt()).isEqualTo("2026-12-05T00:30:00Z");
     }
 
     /**
@@ -742,7 +742,7 @@ class ContractRegistryServiceTest {
     @Test
     void shouldRejectDeploymentEffectiveAtBeforeArtifact() {
         ContractRegistryProperties properties = completeDeploymentProperties(
-                "2026-07-12T23:59:59Z");
+                "2026-12-04T23:59:59Z");
         service = newService(properties);
 
         assertThatThrownBy(service::initialize)

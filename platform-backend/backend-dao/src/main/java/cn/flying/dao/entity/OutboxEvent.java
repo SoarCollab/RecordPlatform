@@ -40,6 +40,12 @@ public class OutboxEvent implements Serializable {
 
     private String status;
 
+    private String claimToken;
+
+    private Date claimedAt;
+
+    private Date leaseUntil;
+
     private Date nextAttemptAt;
 
     private Integer retryCount;
@@ -50,6 +56,7 @@ public class OutboxEvent implements Serializable {
     private Date sentTime;
 
     public static final String STATUS_PENDING = "PENDING";
+    public static final String STATUS_CLAIMED = "CLAIMED";
     public static final String STATUS_SENT = "SENT";
     public static final String STATUS_FAILED = "FAILED";
 }

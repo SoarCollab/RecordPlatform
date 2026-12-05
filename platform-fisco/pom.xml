@@ -3,18 +3,15 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
-        <relativePath/> <!-- lookup parent from repository -->
+        <groupId>cn.flying</groupId>
+        <artifactId>platform-bom</artifactId>
+        <version>0.0.2-SNAPSHOT</version>
+        <relativePath>../platform-bom/pom.xml</relativePath>
     </parent>
-    <groupId>cn.flying</groupId>
     <artifactId>platform-fisco</artifactId>
-    <version>0.0.2-SNAPSHOT</version>
     <name>platform-fisco</name>
     <description>fisco</description>
     <properties>
-        <java.version>21</java.version>
         <project.build.outputTimestamp>2026-08-31T00:00:00Z</project.build.outputTimestamp>
         <!--
             byte-buddy-agent.version intentionally removed; use ${byte-buddy.version} from Spring Boot BOM
@@ -25,16 +22,6 @@
         <okhttp.version>5.5.1</okhttp.version>
         <okio.version>3.18.2</okio.version>
         <jakarta.servlet-api.version>6.1.0</jakarta.servlet-api.version>
-        <resilience4j.version>2.4.0</resilience4j.version>
-        <dubbo.version>3.3.7</dubbo.version>
-        <protobuf.version>4.34.1</protobuf.version>
-        <logstash.logback.version>9.0</logstash.logback.version>
-        <skywalking.toolkit.version>9.6.0</skywalking.toolkit.version>
-        <netty.version>4.2.17.Final</netty.version>
-        <log4j2.version>2.25.5</log4j2.version>
-        <commons-io.version>2.22.0</commons-io.version>
-        <commons-lang3.version>3.20.0</commons-lang3.version>
-        <bcprov.version>1.86</bcprov.version>
         <otel-agent-test.version>2.28.0</otel-agent-test.version>
     </properties>
     <dependencies>
@@ -52,14 +39,6 @@
         <dependency>
             <groupId>net.logstash.logback</groupId>
             <artifactId>logstash-logback-encoder</artifactId>
-            <version>${logstash.logback.version}</version>
-        </dependency>
-
-        <!-- SkyWalking Logback integration -->
-        <dependency>
-            <groupId>org.apache.skywalking</groupId>
-            <artifactId>apm-toolkit-logback-1.x</artifactId>
-            <version>${skywalking.toolkit.version}</version>
         </dependency>
         <dependency>
             <groupId>org.fisco-bcos.java-sdk</groupId>
@@ -172,18 +151,6 @@
 
     <dependencyManagement>
         <dependencies>
-            <dependency>
-                <groupId>io.netty</groupId>
-                <artifactId>netty-bom</artifactId>
-                <version>${netty.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <dependency>
-                <groupId>commons-io</groupId>
-                <artifactId>commons-io</artifactId>
-                <version>${commons-io.version}</version>
-            </dependency>
             <!-- Override transitive okhttp/okio from web3j to fix CVE (certificate validation + conversion error) -->
             <dependency>
                 <groupId>com.squareup.okhttp3</groupId>
@@ -194,11 +161,6 @@
                 <groupId>com.squareup.okio</groupId>
                 <artifactId>okio</artifactId>
                 <version>${okio.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.apache.commons</groupId>
-                <artifactId>commons-lang3</artifactId>
-                <version>${commons-lang3.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -255,7 +217,6 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-enforcer-plugin</artifactId>
-                <version>3.6.2</version>
                 <executions>
                     <execution>
                         <id>enforce-java-21</id>

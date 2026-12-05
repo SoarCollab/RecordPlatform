@@ -9,16 +9,23 @@ import cn.flying.dao.mapper.AccountMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.locks.ReentrantLock;
@@ -44,9 +51,58 @@ public class SseEmitterManager {
     @Resource
     private AccountMapper accountMapper;
 
+    private StringRedisTemplate stringRedisTemplate;
+
+    @Value("${record-platform.sse.cluster.enabled:true}")
+    private boolean clusterEnabled = true;
+
+    @Value("${record-platform.sse.cluster.channel-prefix:sse:tenant:}")
+    private String channelPrefix = "sse:tenant:";
+
+    @Value("${record-platform.sse.cluster.presence-key-prefix:sse:online:tenant:}")
+    private String presenceKeyPrefix = "sse:online:tenant:";
+
+    @Value("${record-platform.sse.cluster.presence-ttl-seconds:90}")
+    private long presenceTtlSeconds = 90L;
+
+    private final String instanceId = UUID.randomUUID().toString();
+
     // tenantId -> userId -> UserConnections(connectionId -> emitter, lock)
     private final Map<Long, Map<Long, UserConnections>> emittersByTenant = new ConcurrentHashMap<>();
     private final Map<Long, Set<Long>> onlineUsersByTenant = new ConcurrentHashMap<>();
+
+    public SseEmitterManager() {
+    }
+
+    /**
+     * Creates an instance wired for cluster Redis fan-out and presence tracking (used in tests).
+     */
+    public SseEmitterManager(StringRedisTemplate stringRedisTemplate, boolean clusterEnabled) {
+        this.stringRedisTemplate = stringRedisTemplate;
+        this.clusterEnabled = clusterEnabled;
+    }
+
+    /**
+     * Optionally injects StringRedisTemplate so local-only tests without Redis remain valid.
+     */
+    @Autowired(required = false)
+    public void setStringRedisTemplate(StringRedisTemplate stringRedisTemplate) {
+        this.stringRedisTemplate = stringRedisTemplate;
+    }
+
+    /**
+     * Enables or disables Redis cluster fan-out and presence synchronization at runtime.
+     */
+    public void setClusterEnabled(boolean clusterEnabled) {
+        this.clusterEnabled = clusterEnabled;
+    }
+
+    /**
+     * Returns this node's unique instance identifier used for Redis fan-out deduplication.
+     */
+    public String getInstanceId() {
+        return instanceId;
+    }
 
     /**
      * 创建SSE连接，支持同一用户多个连接（多设备/多标签页）
@@ -107,6 +163,7 @@ public class SseEmitterManager {
         });
 
         getTenantOnlineUsers(tenantId).add(userId);
+        syncOnlinePresence(tenantId, userId);
 
         log.info("SSE 连接建立: tenantId={}, userId={}, connectionId={}, 用户连接数={}, 租户在线用户数={}",
                 tenantId, userId, connectionId, uc.map().size(), getOnlineCount(tenantId));
@@ -202,6 +259,7 @@ public class SseEmitterManager {
         if (isEmpty) {
             tenantEmitters.remove(userId);
             getTenantOnlineUsers(tenantId).remove(userId);
+            removeOnlinePresence(tenantId, userId);
             if (tenantEmitters.isEmpty()) {
                 emittersByTenant.remove(tenantId);
             }
@@ -233,6 +291,7 @@ public class SseEmitterManager {
         if (isEmpty) {
             tenantEmitters.remove(userId);
             getTenantOnlineUsers(tenantId).remove(userId);
+            removeOnlinePresence(tenantId, userId);
             if (tenantEmitters.isEmpty()) {
                 emittersByTenant.remove(tenantId);
             }
@@ -268,9 +327,112 @@ public class SseEmitterManager {
     }
 
     /**
-     * 发送事件到用户的所有连接（广播到所有设备/标签页）
+     * 发送事件到用户的所有连接（本节点投递并向集群其他节点扇出）
      */
     public void sendToUser(Long tenantId, Long userId, SseEvent event) {
+        boolean clusterActive = isClusterActive();
+        if (!clusterActive && !hasLocalUserConnections(tenantId, userId)) {
+            return;
+        }
+        String eventData = serializeEventPayload(event.getPayload());
+        deliverLocalToUser(tenantId, userId, event.getType(), eventData);
+        if (clusterActive) {
+            publishClusterMessage(new SseClusterMessage(
+                    instanceId, tenantId, SseClusterMessage.Scope.USER,
+                    userId, null, event.getType(), eventData));
+        }
+    }
+
+    /**
+     * 发送事件到多个用户（本节点投递并向集群其他节点扇出）
+     */
+    public void sendToUsers(Long tenantId, Set<Long> userIds, SseEvent event) {
+        if (userIds == null || userIds.isEmpty()) {
+            return;
+        }
+        boolean clusterActive = isClusterActive();
+        if (!clusterActive && !hasAnyLocalUserConnections(tenantId, userIds)) {
+            return;
+        }
+        String eventData = serializeEventPayload(event.getPayload());
+        deliverLocalToUsers(tenantId, userIds, event.getType(), eventData);
+        if (clusterActive) {
+            publishClusterMessage(new SseClusterMessage(
+                    instanceId, tenantId, SseClusterMessage.Scope.USERS,
+                    null, userIds, event.getType(), eventData));
+        }
+    }
+
+    /**
+     * 向租户内所有在线连接广播事件（本节点投递并向集群其他节点扇出）
+     */
+    public void broadcastToTenant(Long tenantId, SseEvent event) {
+        boolean clusterActive = isClusterActive();
+        if (!clusterActive && !hasLocalTenantConnections(tenantId)) {
+            return;
+        }
+        String eventData = serializeEventPayload(event.getPayload());
+        deliverLocalBroadcast(tenantId, event.getType(), eventData);
+        if (clusterActive) {
+            publishClusterMessage(new SseClusterMessage(
+                    instanceId, tenantId, SseClusterMessage.Scope.TENANT,
+                    null, null, event.getType(), eventData));
+        }
+    }
+
+    /**
+     * Handles an incoming Redis Pub/Sub cluster message from a peer instance without re-publishing.
+     */
+    public void handleClusterMessage(String rawMessage) {
+        if (!clusterEnabled) {
+            return;
+        }
+        if (rawMessage == null || rawMessage.isBlank()) {
+            return;
+        }
+        SseClusterMessage message;
+        try {
+            message = JsonConverter.parse(rawMessage, SseClusterMessage.class);
+        } catch (Exception e) {
+            log.warn("Failed to parse SSE cluster message: {}", e.getMessage());
+            return;
+        }
+        if (message == null || message.tenantId() == null || message.scope() == null) {
+            return;
+        }
+        if (instanceId.equals(message.originInstanceId())) {
+            return;
+        }
+
+        switch (message.scope()) {
+            case USER -> {
+                if (message.targetUserId() != null && message.eventType() != null) {
+                    deliverLocalToUser(message.tenantId(), message.targetUserId(),
+                            message.eventType(), message.serializedPayload());
+                }
+            }
+            case USERS -> {
+                if (message.targetUserIds() != null && message.eventType() != null) {
+                    deliverLocalToUsers(message.tenantId(), message.targetUserIds(),
+                            message.eventType(), message.serializedPayload());
+                }
+            }
+            case TENANT -> {
+                if (message.eventType() != null) {
+                    deliverLocalBroadcast(message.tenantId(),
+                            message.eventType(), message.serializedPayload());
+                }
+            }
+            case CLOSE_USER -> {
+                if (message.targetUserId() != null) {
+                    closeLocalUserConnections(message.tenantId(), message.targetUserId());
+                }
+            }
+            case CLOSE_TENANT -> closeLocalTenantConnections(message.tenantId());
+        }
+    }
+
+    private void deliverLocalToUser(Long tenantId, Long userId, String eventType, String eventData) {
         Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
         if (tenantEmitters == null) return;
 
@@ -287,7 +449,7 @@ public class SseEmitterManager {
             uc.lock().unlock();
         }
 
-        String eventData = serializeEventPayload(event.getPayload());
+        String safeData = eventData != null ? eventData : "null";
         List<String> failedConnections = new ArrayList<>();
 
         // 发送到用户的所有连接（使用快照）
@@ -296,8 +458,8 @@ public class SseEmitterManager {
             SseEmitter emitter = entry.getValue();
             try {
                 emitter.send(SseEmitter.event()
-                        .name(event.getType())
-                        .data(eventData));
+                        .name(eventType)
+                        .data(safeData));
             } catch (IOException e) {
                 log.warn("SSE 发送失败: tenantId={}, userId={}, connectionId={}, error={}",
                         tenantId, userId, connectionId, e.getMessage());
@@ -309,17 +471,17 @@ public class SseEmitterManager {
         failedConnections.forEach(connId -> removeConnectionSilently(tenantId, userId, connId));
     }
 
-    public void sendToUsers(Long tenantId, Set<Long> userIds, SseEvent event) {
+    private void deliverLocalToUsers(Long tenantId, Set<Long> userIds, String eventType, String eventData) {
         for (Long userId : userIds) {
-            sendToUser(tenantId, userId, event);
+            deliverLocalToUser(tenantId, userId, eventType, eventData);
         }
     }
 
-    public void broadcastToTenant(Long tenantId, SseEvent event) {
+    private void deliverLocalBroadcast(Long tenantId, String eventType, String eventData) {
         Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
         if (tenantEmitters == null || tenantEmitters.isEmpty()) return;
 
-        String eventData = serializeEventPayload(event.getPayload());
+        String safeData = eventData != null ? eventData : "null";
         List<String[]> failedConnections = new ArrayList<>();
 
         // 遍历所有用户
@@ -342,8 +504,8 @@ public class SseEmitterManager {
                 SseEmitter emitter = connEntry.getValue();
                 try {
                     emitter.send(SseEmitter.event()
-                            .name(event.getType())
-                            .data(eventData));
+                            .name(eventType)
+                            .data(safeData));
                 } catch (IOException e) {
                     log.warn("SSE 广播失败: tenantId={}, userId={}, connectionId={}, error={}",
                             tenantId, userId, connectionId, e.getMessage());
@@ -358,18 +520,34 @@ public class SseEmitterManager {
     }
 
     public boolean isOnline(Long tenantId, Long userId) {
-        Set<Long> tenantUsers = onlineUsersByTenant.get(tenantId);
-        return tenantUsers != null && tenantUsers.contains(userId);
+        return getOnlineUsers(tenantId).contains(userId);
     }
 
     public int getOnlineCount(Long tenantId) {
-        Set<Long> tenantUsers = onlineUsersByTenant.get(tenantId);
-        return tenantUsers != null ? tenantUsers.size() : 0;
+        return getOnlineUsers(tenantId).size();
     }
 
     public Set<Long> getOnlineUsers(Long tenantId) {
-        Set<Long> tenantUsers = onlineUsersByTenant.get(tenantId);
-        return tenantUsers != null ? Set.copyOf(tenantUsers) : Set.of();
+        Set<Long> localUsers = onlineUsersByTenant.get(tenantId);
+        Set<Long> merged = localUsers != null ? new HashSet<>(localUsers) : new HashSet<>();
+        if (isClusterActive()) {
+            try {
+                long now = System.currentTimeMillis();
+                Set<String> members = stringRedisTemplate.opsForZSet()
+                        .rangeByScore(presenceKey(tenantId), (double) (now + 1L), Double.MAX_VALUE);
+                if (members != null) {
+                    for (String member : members) {
+                        Long parsedUserId = parsePresenceUserId(member);
+                        if (parsedUserId != null) {
+                            merged.add(parsedUserId);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Failed to query distributed SSE online users for tenant {}: {}", tenantId, e.getMessage());
+            }
+        }
+        return Set.copyOf(merged);
     }
 
     /**
@@ -389,12 +567,19 @@ public class SseEmitterManager {
     }
 
     /**
-     * Completes and removes every connection for one account after session revocation.
+     * Completes and removes every connection for one account across all instances after session revocation.
      *
      * @param tenantId account tenant
      * @param userId account identifier
      */
     public void closeUserConnections(Long tenantId, Long userId) {
+        closeLocalUserConnections(tenantId, userId);
+        publishClusterMessage(new SseClusterMessage(
+                instanceId, tenantId, SseClusterMessage.Scope.CLOSE_USER,
+                userId, null, null, null));
+    }
+
+    private void closeLocalUserConnections(Long tenantId, Long userId) {
         Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
         if (tenantEmitters == null) {
             return;
@@ -414,16 +599,23 @@ public class SseEmitterManager {
     }
 
     /**
-     * Completes all connections owned by a disabled tenant.
+     * Completes all connections owned by a disabled tenant across all instances.
      *
      * @param tenantId tenant identifier
      */
     public void closeTenantConnections(Long tenantId) {
+        closeLocalTenantConnections(tenantId);
+        publishClusterMessage(new SseClusterMessage(
+                instanceId, tenantId, SseClusterMessage.Scope.CLOSE_TENANT,
+                null, null, null, null));
+    }
+
+    private void closeLocalTenantConnections(Long tenantId) {
         Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
         if (tenantEmitters == null) {
             return;
         }
-        new ArrayList<>(tenantEmitters.keySet()).forEach(userId -> closeUserConnections(tenantId, userId));
+        new ArrayList<>(tenantEmitters.keySet()).forEach(userId -> closeLocalUserConnections(tenantId, userId));
     }
 
     /** Sends complete named heartbeat frames to every registered connection. */
@@ -481,8 +673,144 @@ public class SseEmitterManager {
         failedConnections.forEach(arr ->
                 removeConnectionSilently((Long) arr[0], (Long) arr[1], (String) arr[2]));
 
+        refreshLocalPresence();
+
         log.debug("SSE 心跳发送完成，租户数={}, 在线用户总数={}, 总连接数={}",
                 emittersByTenant.size(), getTotalOnlineCount(), getTotalConnectionCount());
+    }
+
+    private boolean hasLocalUserConnections(Long tenantId, Long userId) {
+        if (tenantId == null || userId == null) {
+            return false;
+        }
+        Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
+        return tenantEmitters != null && tenantEmitters.containsKey(userId);
+    }
+
+    private boolean hasAnyLocalUserConnections(Long tenantId, Set<Long> userIds) {
+        if (tenantId == null || userIds == null || userIds.isEmpty()) {
+            return false;
+        }
+        Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
+        if (tenantEmitters == null || tenantEmitters.isEmpty()) {
+            return false;
+        }
+        for (Long userId : userIds) {
+            if (tenantEmitters.containsKey(userId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasLocalTenantConnections(Long tenantId) {
+        if (tenantId == null) {
+            return false;
+        }
+        Map<Long, UserConnections> tenantEmitters = emittersByTenant.get(tenantId);
+        return tenantEmitters != null && !tenantEmitters.isEmpty();
+    }
+
+    private boolean isClusterActive() {
+        return clusterEnabled && stringRedisTemplate != null;
+    }
+
+    private String channelName(Long tenantId) {
+        return channelPrefix + tenantId;
+    }
+
+    private String presenceKey(Long tenantId) {
+        return presenceKeyPrefix + tenantId;
+    }
+
+    private String presenceMember(Long userId) {
+        return userId + ":" + instanceId;
+    }
+
+    private Long parsePresenceUserId(String member) {
+        if (member == null || member.isBlank()) {
+            return null;
+        }
+        int sep = member.indexOf(':');
+        String userPart = sep > 0 ? member.substring(0, sep) : member;
+        try {
+            return Long.parseLong(userPart);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private void syncOnlinePresence(Long tenantId, Long userId) {
+        if (!isClusterActive() || tenantId == null || userId == null) {
+            return;
+        }
+        try {
+            // Keep presence TTL strictly above the 30s heartbeat interval to prevent flapping
+            long ttlSeconds = Math.max(60L, presenceTtlSeconds);
+            long expiresAt = System.currentTimeMillis() + ttlSeconds * 1000L;
+            String key = presenceKey(tenantId);
+            stringRedisTemplate.opsForZSet().add(key, presenceMember(userId), expiresAt);
+            stringRedisTemplate.expire(key, Duration.ofSeconds(ttlSeconds * 2L));
+        } catch (Exception e) {
+            log.warn("Failed to sync SSE online presence to Redis: tenantId={}, userId={}, error={}",
+                    tenantId, userId, e.getMessage());
+        }
+    }
+
+    private void removeOnlinePresence(Long tenantId, Long userId) {
+        if (!isClusterActive() || tenantId == null || userId == null) {
+            return;
+        }
+        try {
+            stringRedisTemplate.opsForZSet().remove(presenceKey(tenantId), presenceMember(userId));
+        } catch (Exception e) {
+            log.warn("Failed to remove SSE online presence from Redis: tenantId={}, userId={}, error={}",
+                    tenantId, userId, e.getMessage());
+        }
+    }
+
+    private void refreshLocalPresence() {
+        if (!isClusterActive() || onlineUsersByTenant.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long ttlSeconds = Math.max(60L, presenceTtlSeconds);
+        long expiresAt = now + ttlSeconds * 1000L;
+        for (var entry : onlineUsersByTenant.entrySet()) {
+            Long tenantId = entry.getKey();
+            Set<Long> users = entry.getValue();
+            if (users == null || users.isEmpty()) {
+                continue;
+            }
+            try {
+                String key = presenceKey(tenantId);
+                Set<ZSetOperations.TypedTuple<String>> tuples = HashSet.newHashSet(users.size());
+                for (Long userId : users) {
+                    tuples.add(ZSetOperations.TypedTuple.of(presenceMember(userId), (double) expiresAt));
+                }
+                stringRedisTemplate.opsForZSet().add(key, tuples);
+                stringRedisTemplate.opsForZSet().removeRangeByScore(key, 0D, (double) now);
+                stringRedisTemplate.expire(key, Duration.ofSeconds(ttlSeconds * 2L));
+            } catch (Exception e) {
+                log.warn("Failed to refresh SSE online presence in Redis for tenant {}: {}",
+                        tenantId, e.getMessage());
+            }
+        }
+    }
+
+    private void publishClusterMessage(SseClusterMessage message) {
+        if (!isClusterActive() || message == null || message.tenantId() == null) {
+            return;
+        }
+        try {
+            String json = JsonConverter.toJson(message);
+            if (json != null) {
+                stringRedisTemplate.convertAndSend(channelName(message.tenantId()), json);
+            }
+        } catch (Exception e) {
+            log.warn("Failed to publish SSE cluster message for tenant {}: {}",
+                    message.tenantId(), e.getMessage());
+        }
     }
 
     private int getTotalOnlineCount() {

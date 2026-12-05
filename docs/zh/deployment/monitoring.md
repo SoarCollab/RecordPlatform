@@ -325,8 +325,6 @@ groups:
 ./scripts/start.sh start --otel all
 ```
 
-> `--otel` 与 `--skywalking` 互斥，不能同时启用。
-
 ### 配置
 
 | 环境变量 | 默认值 | 说明 |
@@ -441,26 +439,6 @@ Manifest 驱动的新类型包括 `MANIFEST_MISSING`、`MANIFEST_INVALID`、`OBJ
 | `GET /api/v1/admin/attestation-batches/production/status` | 查询 feature 状态、有效上限、candidate backlog 和 due batch |
 
 灰度顺序：先应用 Flyway migration，以 `enabled=false` 部署，检查状态和指标，再逐环境启用。回滚应用行为时设置 `enabled=false`；必须保留 candidate 表和 leaf 证据列，删除它们会丢失审计状态或破坏已创建 batch。
-
-## SkyWalking 集成
-
-### 配置
-
-部署脚本自动配置 SkyWalking Agent：
-
-```bash
-SKYWALKING_OPTS="-javaagent:/path/to/skywalking-agent.jar \
-  -Dskywalking.agent.service_name=platform-backend \
-  -Dskywalking.collector.backend_service=skywalking-oap:11800"
-```
-
-### 分布式追踪
-
-SkyWalking 提供：
-- 跨服务请求追踪
-- 慢查询检测
-- 服务依赖映射
-- 错误追踪
 
 ## 日志聚合
 
