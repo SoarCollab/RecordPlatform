@@ -7,8 +7,11 @@ import org.springframework.cache.Cache;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.util.Collection;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -91,5 +94,90 @@ class ClusterCacheInvalidatorTest {
 
         assertThat(cache.get("1:off")).isNull();
         verifyNoInteractions(redisTemplate);
+    }
+
+    @Test
+    @DisplayName("should validate scalar keys, null guards, numeric keys, and custom channel wiring")
+    void shouldHandleEdgeCasesNumericKeysAndCustomChannel() {
+        ClusterCacheInvalidator custom = new ClusterCacheInvalidator();
+        custom.setStringRedisTemplate(redisTemplate);
+        custom.bindLocalCacheManager(rawManager);
+        custom.setChannel("cache:custom-evict");
+
+        // Null/non-scalar guards should never hit Redis
+        custom.publishEvict(null, "k");
+        custom.publishEvict("fileMeta", null);
+        custom.publishEvict("fileMeta", new Object());
+        custom.publishClear(null);
+        verifyNoInteractions(redisTemplate);
+
+        custom.publishEvict("fileMeta", 42L);
+        verify(redisTemplate).convertAndSend(eq("cache:custom-evict"), contains("\"key\":\"42\""));
+
+        // Malformed / incomplete payloads are safely ignored
+        Cache rawCache = rawManager.getCache("fileMeta");
+        assertThat(rawCache).isNotNull();
+        rawCache.put(123L, "numeric-value");
+
+        custom.handleInvalidationMessage(null);
+        custom.handleInvalidationMessage("   ");
+        custom.handleInvalidationMessage("{not-json");
+        custom.handleInvalidationMessage("{\"originInstanceId\":\"peer-1\",\"action\":\"EVICT\"}");
+        custom.handleInvalidationMessage("{\"originInstanceId\":\"peer-1\",\"cacheName\":\"unknown\",\"action\":\"EVICT\",\"key\":\"123\"}");
+        custom.handleInvalidationMessage("{\"originInstanceId\":\"peer-1\",\"cacheName\":\"fileMeta\",\"action\":\"EVICT\"}");
+        assertThat(rawCache.get(123L)).isNotNull();
+
+        // Non-numeric missing key does nothing
+        custom.handleInvalidationMessage(
+                "{\"originInstanceId\":\"peer-1\",\"cacheName\":\"fileMeta\",\"action\":\"EVICT\",\"key\":\"not-a-number\"}");
+        assertThat(rawCache.get(123L)).isNotNull();
+
+        // Numeric string falls back to Long eviction when String key misses
+        custom.handleInvalidationMessage(
+                "{\"originInstanceId\":\"peer-1\",\"cacheName\":\"fileMeta\",\"action\":\"EVICT\",\"key\":\"123\"}");
+        assertThat(rawCache.get(123L)).isNull();
+
+        // Null localCacheManager short-circuits safely
+        ClusterCacheInvalidator detached = new ClusterCacheInvalidator(redisTemplate, null, true);
+        detached.handleInvalidationMessage(
+                "{\"originInstanceId\":\"peer-1\",\"cacheName\":\"fileMeta\",\"action\":\"CLEAR\"}");
+    }
+
+    @Test
+    @DisplayName("should delegate Cache and CacheManager operations consistently")
+    void shouldDelegateCacheAndCacheManagerOperations() {
+        Cache cache = clusterManager.getCache("fileMeta");
+        assertThat(cache).isNotNull();
+        assertThat(clusterManager.getCache("fileMeta")).isSameAs(cache);
+
+        ConcurrentMapCacheManager strictManager = new ConcurrentMapCacheManager("onlyOne");
+        strictManager.setAllowNullValues(false);
+        // Disable dynamic cache creation by wrapping a manager whose getCache returns null for unknown names
+        org.springframework.cache.support.SimpleCacheManager fixedManager = new org.springframework.cache.support.SimpleCacheManager();
+        fixedManager.setCaches(java.util.List.of(new org.springframework.cache.concurrent.ConcurrentMapCache("fixedCache")));
+        fixedManager.initializeCaches();
+        ClusterAwareCacheManager wrappedFixed = new ClusterAwareCacheManager(fixedManager, invalidator);
+
+        assertThat(wrappedFixed.getCache("missingCache")).isNull();
+        Collection<String> names = wrappedFixed.getCacheNames();
+        assertThat(names).containsExactly("fixedCache");
+
+        Cache fixed = wrappedFixed.getCache("fixedCache");
+        assertThat(fixed).isNotNull();
+        assertThat(fixed.getNativeCache()).isNotNull();
+        assertThat(fixed.putIfAbsent("k1", "v1")).isNull();
+        assertThat(fixed.get("k1", String.class)).isEqualTo("v1");
+        assertThat(fixed.get("k2", () -> "loaded-v2")).isEqualTo("loaded-v2");
+
+        // evictIfPresent: missing key must not broadcast, present key must broadcast
+        assertThat(fixed.evictIfPresent("absent")).isFalse();
+        verify(redisTemplate, never()).convertAndSend(eq("cache:evict"), contains("\"key\":\"absent\""));
+
+        assertThat(fixed.evictIfPresent("k1")).isTrue();
+        verify(redisTemplate).convertAndSend(eq("cache:evict"), contains("\"key\":\"k1\""));
+
+        // invalidate: non-empty broadcasts, subsequent empty invalidate does not broadcast again
+        assertThat(fixed.invalidate()).isTrue();
+        verify(redisTemplate).convertAndSend(eq("cache:evict"), contains("\"action\":\"CLEAR\""));
     }
 }

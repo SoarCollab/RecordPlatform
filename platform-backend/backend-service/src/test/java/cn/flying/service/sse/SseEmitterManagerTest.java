@@ -503,6 +503,101 @@ class SseEmitterManagerTest {
             assertEquals(1, clusterManager.getOnlineCount(TENANT_1));
         }
 
+        @Test
+        @DisplayName("should fan out USERS, TENANT, CLOSE_TENANT, and handle malformed payloads cleanly")
+        void shouldFanOutAllScopesAndHandleGuards() {
+            StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+            @SuppressWarnings("unchecked")
+            ZSetOperations<String, String> zSetOps = mock(ZSetOperations.class);
+            when(redisTemplate.opsForZSet()).thenReturn(zSetOps);
+
+            SseEmitterManager clusterManager = new SseEmitterManager();
+            clusterManager.setStringRedisTemplate(redisTemplate);
+            clusterManager.setClusterEnabled(true);
+
+            SseEmitter emitter1 = clusterManager.createConnection(TENANT_1, USER_1, "conn-1");
+            SseEmitter emitter2 = clusterManager.createConnection(TENANT_1, USER_2, "conn-2");
+
+            // Outbound fan-out for sendToUsers, broadcastToTenant, closeTenantConnections
+            clusterManager.sendToUsers(TENANT_1, Set.of(USER_1, USER_2), SseEvent.of(SseEventType.NEW_MESSAGE, "m1"));
+            clusterManager.broadcastToTenant(TENANT_1, SseEvent.of(SseEventType.NEW_ANNOUNCEMENT, "b1"));
+            verify(redisTemplate, atLeast(2)).convertAndSend(eq("sse:tenant:1"), anyString());
+
+            // Incoming USERS, TENANT, and ignored/malformed messages
+            clusterManager.handleClusterMessage(null);
+            clusterManager.handleClusterMessage("  ");
+            clusterManager.handleClusterMessage("{bad-json");
+            clusterManager.handleClusterMessage("{\"originInstanceId\":\"peer-1\",\"scope\":\"TENANT\"}");
+            clusterManager.handleClusterMessage("{\"originInstanceId\":\"peer-1\",\"tenantId\":1,\"scope\":\"USER\"}");
+            clusterManager.handleClusterMessage("{\"originInstanceId\":\"peer-1\",\"tenantId\":1,\"scope\":\"USERS\"}");
+            clusterManager.handleClusterMessage("{\"originInstanceId\":\"peer-1\",\"tenantId\":1,\"scope\":\"TENANT\"}");
+            clusterManager.handleClusterMessage("{\"originInstanceId\":\"peer-1\",\"tenantId\":1,\"scope\":\"CLOSE_USER\"}");
+
+            clusterManager.handleClusterMessage(
+                    "{\"originInstanceId\":\"peer-2\",\"tenantId\":1,\"scope\":\"USERS\","
+                            + "\"targetUserIds\":[100,200],\"eventType\":\"new-message\",\"serializedPayload\":\"\\\"group\\\"\"}");
+            clusterManager.handleClusterMessage(
+                    "{\"originInstanceId\":\"peer-2\",\"tenantId\":1,\"scope\":\"TENANT\","
+                            + "\"eventType\":\"new-announcement\",\"serializedPayload\":\"\\\"tenant-bcast\\\"\"}");
+
+            String rendered1 = readEarlyEvents(emitter1);
+            String rendered2 = readEarlyEvents(emitter2);
+            assertTrue(rendered1.contains("group"));
+            assertTrue(rendered1.contains("tenant-bcast"));
+            assertTrue(rendered2.contains("group"));
+
+            // Peer CLOSE_TENANT closes all local connections for tenant
+            clusterManager.handleClusterMessage(
+                    "{\"originInstanceId\":\"peer-2\",\"tenantId\":1,\"scope\":\"CLOSE_TENANT\"}");
+            assertEquals(0, clusterManager.getUserConnectionCount(TENANT_1, USER_1));
+            assertEquals(0, clusterManager.getUserConnectionCount(TENANT_1, USER_2));
+            verify(zSetOps, atLeastOnce()).remove(eq("sse:online:tenant:1"), any());
+
+            // Outbound closeTenantConnections when tenant has no local connections still publishes
+            clusterManager.closeTenantConnections(TENANT_1);
+            verify(redisTemplate).convertAndSend(eq("sse:tenant:1"), contains("\"scope\":\"CLOSE_TENANT\""));
+        }
+
+        @Test
+        @DisplayName("should refresh heartbeat presence and tolerate Redis errors on sync/publish")
+        void shouldRefreshPresenceAndTolerateRedisErrors() {
+            StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+            @SuppressWarnings("unchecked")
+            ZSetOperations<String, String> zSetOps = mock(ZSetOperations.class);
+            when(redisTemplate.opsForZSet()).thenReturn(zSetOps);
+
+            SseEmitterManager clusterManager = new SseEmitterManager(redisTemplate, true);
+            clusterManager.createConnection(TENANT_1, USER_1, "conn-1");
+
+            verify(zSetOps).add(eq("sse:online:tenant:1"), eq("100:" + clusterManager.getInstanceId()), anyDouble());
+            verify(redisTemplate).expire(eq("sse:online:tenant:1"), any(java.time.Duration.class));
+
+            // Plain numeric + blank + malformed members
+            when(zSetOps.rangeByScore(eq("sse:online:tenant:1"), anyDouble(), anyDouble()))
+                    .thenReturn(new java.util.HashSet<>(java.util.Arrays.asList("88", "  ", "bad:peer", null)));
+            Set<Long> online = clusterManager.getOnlineUsers(TENANT_1);
+            assertTrue(online.contains(USER_1));
+            assertTrue(online.contains(88L));
+            assertEquals(2, online.size());
+
+            // Heartbeat triggers refreshLocalPresence
+            clusterManager.sendHeartbeat();
+            verify(zSetOps, atLeast(2)).add(eq("sse:online:tenant:1"), eq("100:" + clusterManager.getInstanceId()), anyDouble());
+            verify(zSetOps).removeRangeByScore(eq("sse:online:tenant:1"), eq(0D), anyDouble());
+
+            // Inject Redis failures on write paths and ensure graceful degradation
+            when(zSetOps.add(anyString(), anyString(), anyDouble())).thenThrow(new RuntimeException("zadd down"));
+            when(zSetOps.remove(anyString(), any())).thenThrow(new RuntimeException("zrem down"));
+            doThrow(new RuntimeException("pubsub down")).when(redisTemplate).convertAndSend(anyString(), anyString());
+
+            assertDoesNotThrow(() -> {
+                clusterManager.createConnection(TENANT_1, USER_2, "conn-2");
+                clusterManager.sendToUser(TENANT_1, USER_2, SseEvent.of(SseEventType.NEW_MESSAGE, "resilient"));
+                clusterManager.sendHeartbeat();
+                clusterManager.closeUserConnections(TENANT_1, USER_2);
+            });
+        }
+
         @SuppressWarnings("unchecked")
         private String readEarlyEvents(SseEmitter emitter) {
             Collection<ResponseBodyEmitter.DataWithMediaType> attempts =
