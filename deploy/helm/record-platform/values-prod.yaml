@@ -1,0 +1,92 @@
+global:
+  springProfilesActive: prod
+
+config:
+  nacosHost: "nacos.infra.svc.cluster.local"
+  redisHost: "redis.infra.svc.cluster.local"
+  rabbitmqHost: "rabbitmq.infra.svc.cluster.local"
+  s3Endpoint: "http://rustfs.infra.svc.cluster.local:9000"
+  otelExporterEndpoint: "http://otel-collector.observability.svc.cluster.local:4317"
+  corsAllowedOrigins: "https://record-platform.example.com"
+  invitationAcceptUrl: "https://record-platform.example.com/invitations/accept"
+
+externalSecrets:
+  enabled: true
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  remoteRefKey: secret/data/record-platform/prod
+
+backend:
+  replicaCount: 3
+  pdb:
+    enabled: true
+    minAvailable: 2
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+
+storage:
+  replicaCount: 3
+  pdb:
+    enabled: true
+    minAvailable: 2
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+
+fisco:
+  # Single-replica deployments use Recreate so the old pod releases its Redis lease first,
+  # and 35s (> 30s lease TTL) bounds failover wait if an unclean crash leaves a lease behind.
+  replicaCount: 1
+  nonceStoreType: redis
+  nonceLeaseAcquireTimeoutSeconds: "35"
+  pdb:
+    enabled: false
+
+frontend:
+  replicaCount: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+
+webVerifier:
+  replicaCount: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "1100m"
+  hosts:
+    - host: record-platform.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: frontend
+        - path: /record-platform
+          pathType: Prefix
+          service: backend
+    - host: verify.record-platform.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: web-verifier
+  tls:
+    - secretName: record-platform-tls
+      hosts:
+        - record-platform.example.com
+        - verify.record-platform.example.com

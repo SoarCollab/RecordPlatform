@@ -684,4 +684,44 @@ class CommonUtilsTest {
             assertThat(CommonUtils.calculateFileSha256Hex(nonExistent)).isNull();
         }
     }
+
+    @Nested
+    @DisplayName("SnowflakeIdGenerator Env Resolution Tests")
+    class SnowflakeIdGeneratorEnvResolutionTests {
+
+        @Test
+        @DisplayName("should ignore negative sentinels and invalid values while masking non-negative IDs")
+        @SilenceLoggers("cn.flying.common.util.SnowflakeIdGenerator")
+        void shouldResolveEnvIdsSafely() {
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("-1", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("-5", 31, "SNOWFLAKE_DATA_CENTER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId(null, 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("   ", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("abc", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(-1);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("0", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(0);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("5", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(5);
+            assertThat(SnowflakeIdGenerator.parseNonNegativeEnvId("35", 31, "SNOWFLAKE_WORKER_ID")).isEqualTo(3);
+        }
+
+        @Test
+        @DisplayName("should resolve datacenter and worker IDs from env aliases or fall back to host resolution")
+        @SilenceLoggers("cn.flying.common.util.SnowflakeIdGenerator")
+        void shouldResolveDataCenterAndWorkerIds() {
+            SnowflakeIdGenerator generator = new SnowflakeIdGenerator();
+            assertThat(generator.resolveDataCenterId(Map.of("SNOWFLAKE_DATA_CENTER_ID", "7")::get)).isEqualTo(7);
+            assertThat(generator.resolveDataCenterId(Map.of(
+                    "SNOWFLAKE_DATA_CENTER_ID", " ",
+                    "SNOWFLAKE_DATACENTER_ID", "12"
+            )::get)).isEqualTo(12);
+            assertThat(generator.resolveDataCenterId(Map.of("SNOWFLAKE_DATA_CENTER_ID", "-1")::get))
+                    .isBetween(0, 31);
+            assertThat(generator.resolveDataCenterId(Map.<String, String>of()::get))
+                    .isBetween(0, 31);
+            assertThat(generator.resolveWorkerId(Map.of("SNOWFLAKE_WORKER_ID", "9")::get)).isEqualTo(9);
+            assertThat(generator.resolveWorkerId(Map.of("SNOWFLAKE_WORKER_ID", "-1")::get))
+                    .isBetween(0, 31);
+            assertThat(generator.resolveDataCenterId()).isBetween(0, 31);
+            assertThat(generator.resolveWorkerId()).isBetween(0, 31);
+        }
+    }
 }

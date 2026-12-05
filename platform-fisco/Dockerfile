@@ -26,7 +26,7 @@ FROM eclipse-temurin:21-jre-noble AS runtime
 
 # FISCO Java SDK unpacks native JNI libs to ${user.home}/.fisco on startup.
 # -d /app ensures user home is /app so the SDK can write there.
-RUN groupadd -r app && useradd -r -g app -d /app -m -s /sbin/nologin app
+RUN groupadd -g 10001 -r app && useradd -u 10001 -r -g app -d /app -m -s /sbin/nologin app
 WORKDIR /app
 
 # Download and verify the agent bytes used by the exporter contract test.
@@ -40,8 +40,8 @@ COPY --from=build /workspace/platform-fisco/target/platform-fisco-0.0.2-SNAPSHOT
 
 # Prepare writable runtime directories before switching to the non-root user.
 RUN mkdir -p /app/conf /var/lib/record-platform/besu-nonce \
-    && chown -R app:app /app /var/lib/record-platform
-USER app
+    && chown -R 10001:10001 /app /var/lib/record-platform
+USER 10001:10001
 
 EXPOSE 8091
 

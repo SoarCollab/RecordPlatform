@@ -27,8 +27,8 @@ RUN mvn -f platform-backend/pom.xml clean package \
 # ── Stage 2: Runtime ────────────────────────────────────────────────────────
 FROM eclipse-temurin:21-jre-noble AS runtime
 
-# Non-root user for security
-RUN groupadd -r app && useradd -r -g app -d /app -s /sbin/nologin app
+# Non-root user with explicit numeric UID/GID so Kubernetes runAsNonRoot verifies cleanly
+RUN groupadd -g 10001 -r app && useradd -u 10001 -r -g app -d /app -s /sbin/nologin app
 WORKDIR /app
 
 # Download and verify the agent bytes used by the exporter contract test.
@@ -40,8 +40,8 @@ RUN printf '%s  %s\n' \
 
 COPY --from=build /workspace/platform-backend/backend-web/target/backend-web-0.0.2-SNAPSHOT.jar app.jar
 
-RUN chown -R app:app /app
-USER app
+RUN chown -R 10001:10001 /app
+USER 10001:10001
 
 EXPOSE 8000
 

@@ -1,0 +1,17 @@
+{{- if .Values.storage.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "record-platform.fullname" . }}-storage
+  labels:
+    {{- include "record-platform.componentLabels" (dict "root" . "component" "storage") | nindent 4 }}
+spec:
+  type: {{ .Values.storage.service.type }}
+  ports:
+    - port: {{ .Values.storage.service.port }}
+      targetPort: triple
+      protocol: TCP
+      name: triple
+  selector:
+    {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "storage") | nindent 4 }}
+{{- end }}

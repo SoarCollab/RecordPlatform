@@ -96,6 +96,7 @@ jobs:
               - 'platform-frontend/**'
               - 'pom.xml'
               - 'config/**'
+              - 'deploy/**'
               - 'scripts/**'
               - 'tools/**'
               - 'docker-compose.infra.yml'
@@ -690,8 +691,37 @@ jobs:
               require_suite(required_class, required_tests)
           PY
 
-      - name: Run FISCO Tests
-        run: mvn -f platform-fisco/pom.xml test
+      - name: Run FISCO Tests and Redis Nonce Store IT
+        run: mvn -f platform-fisco/pom.xml verify -Pit
+
+      - name: Require BSN Besu Redis Nonce Store IT Execution
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          report = Path(
+              "platform-fisco/target/failsafe-reports/"
+              "TEST-cn.flying.fisco_bcos.adapter.impl.BsnBesuRedisNonceStateStoreIT.xml"
+          )
+          if not report.is_file():
+              sys.exit(f"Missing required Failsafe report: {report}")
+
+          suite = ET.parse(report).getroot()
+          expected_counts = {
+              "tests": 3,
+              "skipped": 0,
+              "failures": 0,
+              "errors": 0,
+          }
+          for name, expected in expected_counts.items():
+              actual = int(suite.attrib.get(name, "-1"))
+              if actual != expected:
+                  sys.exit(
+                      f"BsnBesuRedisNonceStateStoreIT {name}={actual}; expected {expected}"
+                  )
+          PY
 
       - name: Run Storage Tests and MinIO Provider Contracts
         run: mvn -f platform-storage/pom.xml clean verify -Pit
@@ -1162,10 +1192,10 @@ jobs:
               environment = service.get("environment") if isinstance(service, dict) else None
               if not isinstance(environment, dict):
                   sys.exit(f"Resolved Compose service {service_name} is missing environment")
-              actual = environment.get("MINIO_API_CORS_ALLOW_ORIGIN")
+              actual = environment.get("RUSTFS_CORS_ALLOWED_ORIGINS")
               if actual != values[0]:
                   sys.exit(
-                      f"{service_name} MINIO_API_CORS_ALLOW_ORIGIN={actual!r}; "
+                      f"{service_name} RUSTFS_CORS_ALLOWED_ORIGINS={actual!r}; "
                       f"expected exact CORS_ALLOWED_ORIGINS value {values[0]!r}"
                   )
 
@@ -1336,6 +1366,17 @@ jobs:
       - name: Build Frontend Docker Image
         run: docker build -f platform-frontend/Dockerfile -t recordplatform-frontend:ci platform-frontend
 
+      - name: Setup Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: 'v3.17.3'
+
+      - name: Lint and Render Helm Chart
+        run: |
+          helm lint deploy/helm/record-platform
+          helm lint deploy/helm/record-platform -f deploy/helm/record-platform/values-prod.yaml
+          helm template record-platform deploy/helm/record-platform -f deploy/helm/record-platform/values-prod.yaml --validate=false > /dev/null
+
   required-ci:
     name: Required CI
     needs:
@@ -1355,7 +1396,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Run Required CI policy tests
-        run: python3 -m unittest discover -s tools/ci/tests -v
+        run: |
+          python3 -m unittest discover -s tools/ci/tests -v
+          node --test tools/security/tests/*.test.mjs
 
       - name: Validate monitoring rules with pinned Prometheus
         run: bash tools/ci/check-monitoring.sh

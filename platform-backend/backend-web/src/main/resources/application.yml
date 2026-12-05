@@ -92,6 +92,9 @@ spring:
 record-platform:
   rpc:
     blockchain-token: ${BLOCKCHAIN_RPC_TOKEN}
+  rabbitmq:
+    quorum-queues:
+      enabled: ${RABBITMQ_QUORUM_QUEUES_ENABLED:true}
   outbox:
     claim-enabled: true
     lease-seconds: 60

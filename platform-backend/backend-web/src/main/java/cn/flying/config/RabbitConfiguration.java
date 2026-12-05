@@ -3,19 +3,43 @@ package cn.flying.config;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * RabbitMQ configuration with dead letter queues.
+ * RabbitMQ configuration with configurable Quorum Queues (RabbitMQ 4.x) and dead letter queues.
  */
 @Configuration
 public class RabbitConfiguration {
 
+    @Value("${record-platform.rabbitmq.quorum-queues.enabled:true}")
+    private boolean quorumQueuesEnabled = true;
+
+    /**
+     * Configure quorum queue mode for unit tests or programmatic overrides.
+     *
+     * @param quorumQueuesEnabled whether declared durable queues use {@code x-queue-type=quorum}
+     */
+    void setQuorumQueuesEnabled(boolean quorumQueuesEnabled) {
+        this.quorumQueuesEnabled = quorumQueuesEnabled;
+    }
+
+    /**
+     * Build a durable queue configured as a RabbitMQ Quorum Queue when enabled.
+     *
+     * @param name queue name
+     * @return preconfigured {@link QueueBuilder}
+     */
+    private QueueBuilder durableQueue(String name) {
+        QueueBuilder builder = QueueBuilder.durable(name);
+        return quorumQueuesEnabled ? builder.quorum() : builder;
+    }
+
     // ==================== Mail Queue (existing) ====================
     @Bean("mailQueue")
     public Queue mailQueue() {
-        return QueueBuilder.durable("mail").build();
+        return durableQueue("mail").build();
     }
 
     // ==================== File Exchange ====================
@@ -33,7 +57,7 @@ public class RabbitConfiguration {
     // ==================== File Stored Queue + DLQ ====================
     @Bean
     public Queue fileStoredQueue() {
-        return QueueBuilder.durable("file.stored.queue")
+        return durableQueue("file.stored.queue")
                 .withArgument("x-dead-letter-exchange", "file.dlx")
                 .withArgument("x-dead-letter-routing-key", "file.stored.dlq")
                 .build();
@@ -48,7 +72,7 @@ public class RabbitConfiguration {
 
     @Bean
     public Queue fileStoredDlq() {
-        return QueueBuilder.durable("file.stored.dlq").build();
+        return durableQueue("file.stored.dlq").build();
     }
 
     @Bean
@@ -61,7 +85,7 @@ public class RabbitConfiguration {
     // ==================== File Deleted Queue + DLQ ====================
     @Bean
     public Queue fileDeletedQueue() {
-        return QueueBuilder.durable("file.deleted.queue")
+        return durableQueue("file.deleted.queue")
                 .withArgument("x-dead-letter-exchange", "file.dlx")
                 .withArgument("x-dead-letter-routing-key", "file.deleted.dlq")
                 .build();
@@ -76,7 +100,7 @@ public class RabbitConfiguration {
 
     @Bean
     public Queue fileDeletedDlq() {
-        return QueueBuilder.durable("file.deleted.dlq").build();
+        return durableQueue("file.deleted.dlq").build();
     }
 
     @Bean

@@ -32,8 +32,14 @@ blockchain:
       gas-price: 0
       gas-limit: 4500000
     nonce:
-      # 必须是可持久化且仅由同一 signer writer 共享的原子替换/文件锁目录
+      # store-type: file (single-host file lock) or redis (K8s multi-replica Lua lease + fencing token)
+      store-type: ${BSN_BESU_NONCE_STORE_TYPE:file}
+      # 必须是可持久化且仅由同一 signer writer 共享的原子替换/文件锁目录 (store-type=file)
       state-directory: ${BSN_BESU_NONCE_STATE_DIRECTORY:}
+      key-prefix: ${BSN_BESU_NONCE_KEY_PREFIX:fisco:bsn-besu:nonce}
+      lease-ttl-seconds: ${BSN_BESU_NONCE_LEASE_TTL_SECONDS:30}
+      lease-renew-interval-seconds: ${BSN_BESU_NONCE_LEASE_RENEW_INTERVAL_SECONDS:10}
+      lease-acquire-timeout-seconds: ${BSN_BESU_NONCE_LEASE_ACQUIRE_TIMEOUT_SECONDS:0}
 
 ### Java sdk configuration (Local FISCO BCOS)
 bcos:
@@ -74,6 +80,13 @@ record-platform:
 spring:
   application:
     name: platform-fisco
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: ${REDIS_TIMEOUT:5s}
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: GMT+8
@@ -111,3 +124,8 @@ logging:
       fisco: DEBUG
   pattern:
     console: "%clr(%d{yyyy-MM-dd HH:mm:ss.SSS}){faint} %clr([%thread]){magenta} %clr(%-5level) %clr(%logger{50}){cyan} - %msg%n"
+
+management:
+  health:
+    redis:
+      enabled: ${BSN_BESU_REDIS_HEALTH_ENABLED:false}

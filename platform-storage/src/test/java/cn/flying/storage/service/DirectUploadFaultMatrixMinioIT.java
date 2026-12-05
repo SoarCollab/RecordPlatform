@@ -26,6 +26,7 @@ import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.containers.wait.strategy.Wait;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.apache.ApacheHttpClient;
@@ -103,7 +104,10 @@ class DirectUploadFaultMatrixMinioIT {
     private static final int MINIO_PORT = 9000;
     private static final String ACCESS_KEY = "directupload";
     private static final String SECRET_KEY = "directupload-secret-2026";
-    // MinIO 官方镜像已无法匿名拉取，改用 Bitnami 归档镜像（入口点自带 setup+run.sh）。
+    // Default to RustFS; allow rollback override via -Ds3.test.provider=minio.
+    private static final String S3_PROVIDER = System.getProperty("s3.test.provider", "rustfs");
+    private static final String RUSTFS_IMAGE =
+            "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c";
     private static final String MINIO_IMAGE = "bitnamilegacy/minio:2024.11.7-debian-12-r2";
     private static final String TOXIPROXY_IMAGE = "ghcr.io/shopify/toxiproxy:2.5.0";
     private static final Network NETWORK = Network.newNetwork();
@@ -127,20 +131,32 @@ class DirectUploadFaultMatrixMinioIT {
     private static final GenericContainer<?> MINIO_C = minioContainer("fault-minio-c");
 
     /**
-     * 创建具有独立数据卷和网络身份的固定版本 MinIO 容器。
+     * 创建具有独立数据卷和网络身份的 S3 兼容存储容器（默认 RustFS，支持 minio 回滚切换）。
      */
     private static GenericContainer<?> minioContainer(String networkAlias) {
-        return new GenericContainer<>(
-            DockerImageName.parse(MINIO_IMAGE))
-            .withNetwork(NETWORK)
-            .withNetworkAliases(networkAlias)
-            .withExposedPorts(MINIO_PORT)
-            .withEnv("MINIO_ROOT_USER", ACCESS_KEY)
-            .withEnv("MINIO_ROOT_PASSWORD", SECRET_KEY)
-            .waitingFor(Wait.forHttp("/minio/health/ready")
-                    .forPort(MINIO_PORT)
-                    .forStatusCode(200)
-                    .withStartupTimeout(Duration.ofSeconds(90)));
+        if ("minio".equalsIgnoreCase(S3_PROVIDER)) {
+            return new GenericContainer<>(DockerImageName.parse(MINIO_IMAGE))
+                    .withNetwork(NETWORK)
+                    .withNetworkAliases(networkAlias)
+                    .withExposedPorts(MINIO_PORT)
+                    .withEnv("MINIO_ROOT_USER", ACCESS_KEY)
+                    .withEnv("MINIO_ROOT_PASSWORD", SECRET_KEY)
+                    .waitingFor(Wait.forHttp("/minio/health/ready")
+                            .forPort(MINIO_PORT)
+                            .forStatusCode(200)
+                            .withStartupTimeout(Duration.ofSeconds(90)));
+        }
+        return new GenericContainer<>(DockerImageName.parse(RUSTFS_IMAGE))
+                .withNetwork(NETWORK)
+                .withNetworkAliases(networkAlias)
+                .withExposedPorts(MINIO_PORT)
+                .withEnv("RUSTFS_ACCESS_KEY", ACCESS_KEY)
+                .withEnv("RUSTFS_SECRET_KEY", SECRET_KEY)
+                .withEnv("RUSTFS_VOLUMES", "/data")
+                .waitingFor(Wait.forHttp("/health")
+                        .forPort(MINIO_PORT)
+                        .forStatusCode(200)
+                        .withStartupTimeout(Duration.ofSeconds(90)));
     }
 
     @Container
@@ -831,9 +847,11 @@ class DirectUploadFaultMatrixMinioIT {
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(ACCESS_KEY, SECRET_KEY)))
                 .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
+                .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
                 .httpClientBuilder(ApacheHttpClient.builder()
                         .connectionTimeout(Duration.ofSeconds(2))
-                        .socketTimeout(Duration.ofSeconds(3)))
+                        .socketTimeout(Duration.ofSeconds(3))
+                        .expectContinueEnabled(false))
                 .build();
     }
 

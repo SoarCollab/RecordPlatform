@@ -1,0 +1,18 @@
+RecordPlatform chart {{ .Chart.Name }}-{{ .Chart.Version }} deployed in namespace {{ .Release.Namespace }}.
+
+Services:
+{{- if .Values.frontend.enabled }}
+  - Frontend:     {{ include "record-platform.fullname" . }}-frontend:{{ .Values.frontend.service.port }}
+{{- end }}
+{{- if .Values.backend.enabled }}
+  - Backend API:  {{ include "record-platform.fullname" . }}-backend:{{ .Values.backend.service.port }}{{ .Values.backend.contextPath }}
+{{- end }}
+{{- if .Values.storage.enabled }}
+  - Storage RPC:  {{ include "record-platform.fullname" . }}-storage:{{ .Values.storage.service.port }}
+{{- end }}
+{{- if .Values.fisco.enabled }}
+  - FISCO RPC:    {{ include "record-platform.fullname" . }}-fisco:{{ .Values.fisco.service.port }} (nonceStoreType={{ .Values.fisco.nonceStoreType }})
+{{- end }}
+{{- if .Values.webVerifier.enabled }}
+  - Web Verifier: {{ include "record-platform.fullname" . }}-web-verifier:{{ .Values.webVerifier.service.port }}
+{{- end }}

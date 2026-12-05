@@ -1,0 +1,70 @@
+{{- if .Values.webVerifier.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "record-platform.fullname" . }}-web-verifier
+  labels:
+    {{- include "record-platform.componentLabels" (dict "root" . "component" "web-verifier") | nindent 4 }}
+spec:
+  replicas: {{ .Values.webVerifier.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "web-verifier") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "web-verifier") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "record-platform.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.webVerifier.terminationGracePeriodSeconds }}
+      containers:
+        - name: web-verifier
+          image: {{ include "record-platform.image" (dict "root" . "image" .Values.webVerifier.image) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.webVerifier.service.port }}
+              protocol: TCP
+          env:
+            - name: VERIFIER_PORT
+              value: {{ .Values.webVerifier.service.port | quote }}
+            - name: VERIFIER_MAX_CONCURRENT
+              value: {{ .Values.webVerifier.maxConcurrent | quote }}
+            - name: VERIFIER_MULTIPART_MAX_REQUEST_SIZE
+              value: {{ .Values.webVerifier.maxRequestSize | quote }}
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            failureThreshold: 24
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: verifier-tmp
+              mountPath: /tmp/record-platform-verifier
+          resources:
+            {{- toYaml .Values.webVerifier.resources | nindent 12 }}
+      volumes:
+        - name: verifier-tmp
+          emptyDir:
+            sizeLimit: {{ .Values.webVerifier.tmpSizeLimit }}
+{{- end }}

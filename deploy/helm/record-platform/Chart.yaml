@@ -1,0 +1,15 @@
+apiVersion: v2
+name: record-platform
+description: Enterprise blockchain file attestation and distributed storage platform (RecordPlatform)
+type: application
+version: 0.2.0
+appVersion: "0.0.2-SNAPSHOT"
+keywords:
+  - record-platform
+  - blockchain
+  - fisco-bcos
+  - rustfs
+  - spring-boot
+maintainers:
+  - name: SoarCollab
+    url: https://github.com/SoarCollab/RecordPlatform

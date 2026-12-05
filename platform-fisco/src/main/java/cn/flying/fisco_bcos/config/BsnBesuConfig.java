@@ -89,8 +89,33 @@ public class BsnBesuConfig {
     @Data
     public static class NonceConfig {
         /**
-         * 持久 nonce 状态和 signer 独占锁目录
+         * Nonce 状态存储类型: file (默认单机文件锁) 或 redis (多副本分布式租约 + fencing token)
+         */
+        private String storeType = "file";
+
+        /**
+         * 持久 nonce 状态和 signer 独占锁目录 (storeType=file 时必填)
          */
         private String stateDirectory;
+
+        /**
+         * Redis nonce 状态 key 前缀 (storeType=redis 时生效)
+         */
+        private String keyPrefix = "fisco:bsn-besu:nonce";
+
+        /**
+         * Redis writer 租约 TTL 秒数 (storeType=redis 时生效)
+         */
+        private long leaseTtlSeconds = 30L;
+
+        /**
+         * Redis writer 租约续期间隔秒数 (必须小于 leaseTtlSeconds)
+         */
+        private long leaseRenewIntervalSeconds = 10L;
+
+        /**
+         * 启动获取 Redis writer 租约的最大等待秒数 (默认 0 为立即失败；K8s 滚动更新建议配置 >0)
+         */
+        private long leaseAcquireTimeoutSeconds = 0L;
     }
 }

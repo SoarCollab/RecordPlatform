@@ -5,8 +5,6 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 import org.web3j.crypto.Credentials;
 
 import java.io.IOException;
@@ -39,9 +37,7 @@ import java.util.regex.Pattern;
  * 无法形成互斥，必须由部署侧 fencing 或不同 signer 保证隔离。
  */
 @Slf4j
-@Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "blockchain.active", havingValue = "bsn-besu")
 public final class BsnBesuFileNonceStateStore implements BsnBesuNonceStateStore {
 
     static final String SCHEMA_VERSION = "record-platform-besu-nonce-state.v1";

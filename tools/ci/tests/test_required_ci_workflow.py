@@ -124,15 +124,30 @@ class RequiredCiWorkflowTest(unittest.TestCase):
         self.assertIn("if_not_found: failure", self.codecov_config)
         self.assertIn("if_ci_failed: error", self.codecov_config)
 
+    def test_p6_security_gate_and_release_supply_chain_attestations(self) -> None:
+        """Require phased blocking security gate and Cosign/SLSA release attestations."""
+        security_poc = (PROJECT_ROOT / ".github/workflows/security-poc.yml").read_text(encoding="utf-8")
+        contract_sec = (PROJECT_ROOT / ".github/workflows/contract-security.yml").read_text(encoding="utf-8")
+        release = (PROJECT_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+
+        self.assertIn("tools/security/scripts/evaluate-security-gate.mjs", security_poc)
+        self.assertIn("tools/security/security-gate-policy.json", security_poc)
+        self.assertIn("tools/security/scripts/evaluate-security-gate.mjs", contract_sec)
+        self.assertNotIn("Slither Analysis (Informational)", contract_sec)
+        self.assertIn("sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab", release)
+        self.assertIn("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8", release)
+        self.assertIn("attestations: write", release)
+        self.assertIn("id-token: write", release)
+
 
 class MonitoringImageTest(unittest.TestCase):
-    """Prevent the nonexistent Jaeger minor-only tag and documentation image drift."""
+    """Prevent Jaeger v2 image and documentation image drift."""
 
     def test_compose_and_docs_use_verified_jaeger_image(self) -> None:
-        """Require exactly one identical, immutable Jaeger image in each deployment asset."""
+        """Require exactly one identical, immutable Jaeger v2 image in each deployment asset."""
         expected_image = (
-            "jaegertracing/all-in-one:1.68.0@sha256:"
-            "6279882637ae03e70f519965d2ba5ca84cb785f4baf4f0d7237e827a37c33a42"
+            "jaegertracing/jaeger:2.23.0@sha256:"
+            "3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e"
         )
         for relative_path in (
             "docker-compose.infra.yml",
@@ -141,8 +156,9 @@ class MonitoringImageTest(unittest.TestCase):
         ):
             with self.subTest(path=relative_path):
                 content = (PROJECT_ROOT / relative_path).read_text(encoding="utf-8")
+                self.assertNotIn("jaegertracing/all-in-one", content)
                 images = re.findall(
-                    r"(?m)^\s+image:\s*(jaegertracing/all-in-one:\S+)", content
+                    r"(?m)^\s+image:\s*(jaegertracing/jaeger:\S+)", content
                 )
                 self.assertEqual(images, [expected_image])
 

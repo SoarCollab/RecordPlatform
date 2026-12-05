@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "1.0.0",
+  "mode": "enforce",
+  "blockingSeverities": {
+    "semgrep": ["CRITICAL", "HIGH"],
+    "trivy": ["CRITICAL", "HIGH"],
+    "slither": ["CRITICAL", "HIGH"]
+  },
+  "exceptions": []
+}

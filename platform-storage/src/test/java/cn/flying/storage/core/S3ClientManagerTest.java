@@ -205,6 +205,24 @@ class S3ClientManagerTest {
         executor.shutdownNow();
     }
 
+    @Test
+    @DisplayName("real client builders should initialize path-style S3Client and S3Presigner under AWS SDK 2.57+")
+    void shouldBuildRealS3ClientAndPresignerWithExplicitChecksumDefaults() {
+        NodeConfig nodeConfig = node("real-node", "http://127.0.0.1:9000", "physical-real");
+        StorageProperties properties = properties(nodeConfig);
+        S3ClientManager manager = new S3ClientManager(properties);
+
+        try (S3Client client = manager.createS3Client(nodeConfig);
+             S3Presigner presigner = manager.createPresigner(nodeConfig, nodeConfig.getEndpoint())) {
+            assertThat(client).isNotNull();
+            assertThat(client.serviceClientConfiguration().endpointOverride())
+                    .contains(java.net.URI.create("http://127.0.0.1:9000"));
+            assertThat(client.serviceClientConfiguration().region())
+                    .isEqualTo(software.amazon.awssdk.regions.Region.US_EAST_1);
+            assertThat(presigner).isNotNull();
+        }
+    }
+
     /** 构建只包含一个节点的存储配置。 */
     private static StorageProperties properties(NodeConfig node) {
         StorageProperties properties = new StorageProperties();

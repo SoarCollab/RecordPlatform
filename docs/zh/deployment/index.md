@@ -6,6 +6,7 @@ RecordPlatform 部署和运维指南。
 
 - [环境搭建](environment-setup) - 从零搭建完整运行环境
 - [Docker Compose](docker-compose) - 容器化部署
+- [Kubernetes (Helm)](kubernetes) - Kubernetes 高可用与 Vault ESO 编排
 - [生产环境](production) - 生产环境配置
 - [监控告警](monitoring) - 指标、告警和健康检查
 - [容器镜像发布](container-release) - 公有 GHCR 镜像与匿名拉取验证

@@ -1,0 +1,105 @@
+{{- if .Values.fisco.enabled }}
+{{- if eq .Values.fisco.nonceStoreType "file" }}
+{{- if not .Values.fisco.persistence.enabled }}
+{{- fail "fisco.persistence.enabled must be true when fisco.nonceStoreType=file" }}
+{{- end }}
+{{- if gt (int .Values.fisco.replicaCount) 1 }}
+{{- fail "fisco.replicaCount must be <= 1 when fisco.nonceStoreType=file" }}
+{{- end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "record-platform.fullname" . }}-fisco
+  labels:
+    {{- include "record-platform.componentLabels" (dict "root" . "component" "fisco") | nindent 4 }}
+spec:
+  replicas: {{ .Values.fisco.replicaCount }}
+  {{- if or (eq .Values.fisco.nonceStoreType "file") (le (int .Values.fisco.replicaCount) 1) }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "fisco") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+      labels:
+        {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "fisco") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "record-platform.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.fisco.terminationGracePeriodSeconds }}
+      containers:
+        - name: fisco
+          image: {{ include "record-platform.image" (dict "root" . "image" .Values.fisco.image) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: triple
+              containerPort: {{ .Values.fisco.service.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "record-platform.fullname" . }}-config
+            - secretRef:
+                name: {{ include "record-platform.secretName" . }}
+                optional: true
+          env:
+            - name: DUBBO_HOST
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: DUBBO_FISCO_PORT
+              value: {{ .Values.fisco.service.port | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: record-platform-fisco
+          startupProbe:
+            tcpSocket:
+              port: triple
+            failureThreshold: 30
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: triple
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            tcpSocket:
+              port: triple
+            periodSeconds: 10
+            timeoutSeconds: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: fisco-native
+              mountPath: /app/.fisco
+            {{- if eq .Values.fisco.nonceStoreType "file" }}
+            - name: besu-nonce
+              mountPath: {{ .Values.fisco.nonceStateDirectory }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.fisco.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: fisco-native
+          emptyDir: {}
+        {{- if eq .Values.fisco.nonceStoreType "file" }}
+        - name: besu-nonce
+          persistentVolumeClaim:
+            claimName: {{ include "record-platform.fullname" . }}-fisco-nonce
+        {{- end }}
+{{- end }}

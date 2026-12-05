@@ -30,7 +30,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
@@ -84,7 +86,10 @@ class DirectUploadPromotionMinioIT {
     private static final int REDIS_PORT = 6379;
     private static final String ACCESS_KEY = "directupload";
     private static final String SECRET_KEY = "directupload-secret-2026";
-    // MinIO 官方镜像已无法匿名拉取，改用 Bitnami 归档镜像（入口点自带 setup+run.sh）。
+    // Default to RustFS; allow rollback override via -Ds3.test.provider=minio.
+    private static final String S3_PROVIDER = System.getProperty("s3.test.provider", "rustfs");
+    private static final String RUSTFS_IMAGE =
+            "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c";
     private static final String MINIO_IMAGE = "bitnamilegacy/minio:2024.11.7-debian-12-r2";
     private static final String REDIS_IMAGE = "redis:7.4.9-alpine";
     private static final String ALLOWED_BROWSER_ORIGIN = "http://localhost:5173";
@@ -358,7 +363,7 @@ class DirectUploadPromotionMinioIT {
                     .contains(ALLOWED_BROWSER_ORIGIN);
             assertThat(headerContainsToken(preflight, "Access-Control-Allow-Methods", "PUT"))
                     .isTrue();
-            assertThat(headerContainsToken(preflight, "Access-Control-Allow-Headers", "Content-Type"))
+            assertThat(headerAllowsToken(preflight, "Access-Control-Allow-Headers", "Content-Type"))
                     .isTrue();
 
             HttpResponse<Void> rejectedPreflight = httpClient.send(
@@ -1074,15 +1079,27 @@ class DirectUploadPromotionMinioIT {
     }
 
     /**
-     * 创建固定镜像和健康门禁的 MinIO 容器。
+     * 创建固定镜像和健康门禁的 S3 兼容存储容器（默认 RustFS，支持 minio 回滚切换）。
      */
     private static GenericContainer<?> minioContainer() {
-        return new GenericContainer<>(DockerImageName.parse(MINIO_IMAGE))
+        if ("minio".equalsIgnoreCase(S3_PROVIDER)) {
+            return new GenericContainer<>(DockerImageName.parse(MINIO_IMAGE))
+                    .withExposedPorts(MINIO_PORT)
+                    .withEnv("MINIO_ROOT_USER", ACCESS_KEY)
+                    .withEnv("MINIO_ROOT_PASSWORD", SECRET_KEY)
+                    .withEnv("MINIO_API_CORS_ALLOW_ORIGIN", ALLOWED_BROWSER_ORIGIN)
+                    .waitingFor(Wait.forHttp("/minio/health/ready")
+                            .forPort(MINIO_PORT)
+                            .forStatusCode(200)
+                            .withStartupTimeout(Duration.ofSeconds(90)));
+        }
+        return new GenericContainer<>(DockerImageName.parse(RUSTFS_IMAGE))
                 .withExposedPorts(MINIO_PORT)
-                .withEnv("MINIO_ROOT_USER", ACCESS_KEY)
-                .withEnv("MINIO_ROOT_PASSWORD", SECRET_KEY)
-                .withEnv("MINIO_API_CORS_ALLOW_ORIGIN", ALLOWED_BROWSER_ORIGIN)
-                .waitingFor(Wait.forHttp("/minio/health/ready")
+                .withEnv("RUSTFS_ACCESS_KEY", ACCESS_KEY)
+                .withEnv("RUSTFS_SECRET_KEY", SECRET_KEY)
+                .withEnv("RUSTFS_CORS_ALLOWED_ORIGINS", ALLOWED_BROWSER_ORIGIN)
+                .withEnv("RUSTFS_VOLUMES", "/data")
+                .waitingFor(Wait.forHttp("/health")
                         .forPort(MINIO_PORT)
                         .forStatusCode(200)
                         .withStartupTimeout(Duration.ofSeconds(90)));
@@ -1154,6 +1171,9 @@ class DirectUploadPromotionMinioIT {
                 .serviceConfiguration(S3Configuration.builder()
                         .pathStyleAccessEnabled(true)
                         .build())
+                .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
+                .httpClientBuilder(ApacheHttpClient.builder()
+                        .expectContinueEnabled(false))
                 .build();
     }
 
@@ -1185,6 +1205,20 @@ class DirectUploadPromotionMinioIT {
                 .flatMap(value -> List.of(value.split(",")).stream())
                 .map(String::trim)
                 .anyMatch(expectedToken::equalsIgnoreCase);
+    }
+
+    /**
+     * Match either exact requested token or wildcard "*" (returned by RustFS preflight headers).
+     */
+    private static boolean headerAllowsToken(
+            HttpResponse<?> response,
+            String headerName,
+            String expectedToken
+    ) {
+        return response.headers().allValues(headerName).stream()
+                .flatMap(value -> List.of(value.split(",")).stream())
+                .map(String::trim)
+                .anyMatch(token -> "*".equals(token) || expectedToken.equalsIgnoreCase(token));
     }
 
     /**

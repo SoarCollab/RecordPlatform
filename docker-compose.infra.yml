@@ -7,14 +7,14 @@
 #   docker compose -f docker-compose.infra.yml up -d
 #   docker compose -f docker-compose.infra.yml up -d --wait  # wait for healthy
 #
-# Included: Nacos, MySQL, Redis, RabbitMQ, MinIO (x2), OTel Collector, Jaeger
+# Included: Nacos, MySQL, Redis, RabbitMQ, RustFS (S3, x2), OTel Collector, Jaeger v2
 # NOT included: FISCO BCOS (requires native node setup, see docs)
 #
 # ==============================================================================
 
 services:
   nacos:
-    image: nacos/nacos-server:v2.3.0
+    image: nacos/nacos-server:v2.5.5@sha256:b481c7aaec43c07536b304bb16039d2cd6de8ee45348ce4095be391bc1ccdf4f
     container_name: nacos
     ports:
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${NACOS_PORT:-8848}:8848"
@@ -71,7 +71,7 @@ services:
     restart: unless-stopped
 
   rabbitmq:
-    image: rabbitmq:3-management
+    image: rabbitmq:4.3.8-management@sha256:188a8aa3939d71770319697fc2cdd47f1e5e8f1ad450c7cab802c498ccd01afc
     container_name: rabbitmq
     ports:
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${RABBITMQ_PORT:-5672}:5672"
@@ -90,20 +90,22 @@ services:
     restart: unless-stopped
 
   minio-a:
-    # MinIO 官方镜像已无法匿名拉取，改用 Bitnami 归档镜像（入口点自动执行 minio server）
-    image: bitnamilegacy/minio:2024.11.7-debian-12-r2
+    # Keep service name minio-a for S3 endpoint compatibility; backed by post-MinIO RustFS engine
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     container_name: minio-a
     ports:
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${MINIO_A_API_PORT:-9000}:9000"
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${MINIO_A_CONSOLE_PORT:-9001}:9001"
     environment:
-      - MINIO_ROOT_USER=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
-      - MINIO_ROOT_PASSWORD=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
-      - MINIO_API_CORS_ALLOW_ORIGIN=${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS in .env}
+      - RUSTFS_ACCESS_KEY=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      - RUSTFS_SECRET_KEY=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      - RUSTFS_CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS in .env}
+      - RUSTFS_CONSOLE_ENABLE=true
+      - RUSTFS_VOLUMES=/data
     volumes:
-      - minio_a_data:/bitnami/minio/data
+      - rustfs_a_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -111,20 +113,22 @@ services:
     restart: unless-stopped
 
   minio-b:
-    # MinIO 官方镜像已无法匿名拉取，改用 Bitnami 归档镜像（入口点自动执行 minio server）
-    image: bitnamilegacy/minio:2024.11.7-debian-12-r2
+    # Keep service name minio-b for S3 endpoint compatibility; backed by post-MinIO RustFS engine
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     container_name: minio-b
     ports:
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${MINIO_B_API_PORT:-9010}:9000"
       - "${INFRA_BIND_ADDRESS:-127.0.0.1}:${MINIO_B_CONSOLE_PORT:-9011}:9001"
     environment:
-      - MINIO_ROOT_USER=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
-      - MINIO_ROOT_PASSWORD=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
-      - MINIO_API_CORS_ALLOW_ORIGIN=${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS in .env}
+      - RUSTFS_ACCESS_KEY=${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      - RUSTFS_SECRET_KEY=${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      - RUSTFS_CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS in .env}
+      - RUSTFS_CONSOLE_ENABLE=true
+      - RUSTFS_VOLUMES=/data
     volumes:
-      - minio_b_data:/bitnami/minio/data
+      - rustfs_b_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -134,18 +138,16 @@ services:
   # ── Observability (OpenTelemetry) ──────────────────────────────────────────
 
   jaeger:
-    image: jaegertracing/all-in-one:1.68.0@sha256:6279882637ae03e70f519965d2ba5ca84cb785f4baf4f0d7237e827a37c33a42
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
     container_name: jaeger
     ports:
       - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:${JAEGER_UI_PORT:-16686}:16686"
     expose:
       - "4317"          # OTLP gRPC (internal, used by otel-collector)
       - "4318"          # OTLP HTTP
-      - "14269"         # Admin / health
-    environment:
-      - COLLECTOR_OTLP_ENABLED=true
+      - "13133"         # OTel healthcheckv2 extension
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:14269/ || exit 1"]
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:13133/status || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -171,5 +173,8 @@ volumes:
   mysql_data:
   redis_data:
   rabbitmq_data:
-  minio_a_data:
-  minio_b_data:
+  # NOTE (MinIO -> RustFS migration): rustfs_a_data / rustfs_b_data mount at /data with
+  # RustFS's native disk format and do NOT read legacy minio_a_data / minio_b_data volumes.
+  # Existing environments must migrate objects beforehand via `aws s3 sync` or `mc mirror`.
+  rustfs_a_data:
+  rustfs_b_data:

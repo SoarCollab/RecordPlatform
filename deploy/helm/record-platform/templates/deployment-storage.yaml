@@ -1,0 +1,89 @@
+{{- if .Values.storage.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "record-platform.fullname" . }}-storage
+  labels:
+    {{- include "record-platform.componentLabels" (dict "root" . "component" "storage") | nindent 4 }}
+spec:
+  {{- if not .Values.storage.hpa.enabled }}
+  replicas: {{ .Values.storage.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "storage") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+      labels:
+        {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "storage") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "record-platform.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ .Values.storage.terminationGracePeriodSeconds }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "record-platform.componentSelectorLabels" (dict "root" . "component" "storage") | nindent 14 }}
+      containers:
+        - name: storage
+          image: {{ include "record-platform.image" (dict "root" . "image" .Values.storage.image) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: triple
+              containerPort: {{ .Values.storage.service.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "record-platform.fullname" . }}-config
+            - secretRef:
+                name: {{ include "record-platform.secretName" . }}
+                optional: true
+          env:
+            - name: DUBBO_HOST
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: DUBBO_STORAGE_PORT
+              value: {{ .Values.storage.service.port | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: record-platform-storage
+          startupProbe:
+            tcpSocket:
+              port: triple
+            failureThreshold: 30
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: triple
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            tcpSocket:
+              port: triple
+            periodSeconds: 10
+            timeoutSeconds: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml .Values.storage.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}
