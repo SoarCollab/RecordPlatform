@@ -1,5 +1,6 @@
 package cn.flying.storage.service;
 
+import cn.flying.storage.config.StorageProperties;
 import cn.flying.storage.core.FaultDomainManager;
 import cn.flying.storage.core.S3ClientManager;
 import cn.flying.storage.core.S3Monitor;
@@ -58,6 +59,9 @@ public class RebalanceService {
     @Resource
     private RedissonClient redissonClient;
 
+    @Resource
+    private StorageProperties storageProperties;
+
     @Value("${storage.rebalance.rate-limit-per-second:10}")
     private int rateLimitPerSecond;
 
@@ -75,6 +79,9 @@ public class RebalanceService {
     @EventListener
     @Async
     public void onTopologyChange(NodeTopologyChangeEvent event) {
+        if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            return;
+        }
         if (!rebalanceEnabled) {
             log.info("再平衡功能已禁用，忽略拓扑变更事件: {}", event);
             return;
@@ -104,6 +111,9 @@ public class RebalanceService {
      * 调度再平衡任务
      */
     public void scheduleRebalance(String triggerNode, RebalanceType type) {
+        if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            return;
+        }
         // 使用分布式锁确保只有一个实例执行再平衡
         RLock lock = redissonClient.getLock(REBALANCE_LOCK_KEY);
 
@@ -510,6 +520,10 @@ public class RebalanceService {
      * @return 任务 ID（当前使用触发时间戳）
      */
     public String triggerManualRebalance(String targetDomain) {
+        if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            log.info("Delegated storage mode enabled; manual rebalance is disabled");
+            return null;
+        }
         if (!rebalanceEnabled) {
             log.warn("再平衡功能已禁用");
             return null;

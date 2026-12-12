@@ -135,6 +135,30 @@ jobs:
       - name: Run Backend Tests
         run: mvn -f platform-backend/pom.xml clean verify -pl backend-common,backend-service,backend-web -am -Pit
 
+      - name: Require Backend ArchUnit Guard Execution
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          report = Path(
+              "platform-backend/backend-web/target/surefire-reports/"
+              "TEST-cn.flying.architecture.BackendArchitectureTest.xml"
+          )
+          if not report.is_file():
+              sys.exit(f"Missing required Surefire ArchUnit report: {report}")
+
+          suite = ET.parse(report).getroot()
+          tests = int(suite.attrib.get("tests", "0"))
+          if tests <= 0:
+              sys.exit(f"BackendArchitectureTest tests={tests}; expected > 0")
+          for name in ("skipped", "failures", "errors"):
+              actual = int(suite.attrib.get(name, "-1"))
+              if actual != 0:
+                  sys.exit(f"BackendArchitectureTest {name}={actual}; expected 0")
+          PY
+
       - name: Require Cross-Tenant Health IT Execution
         run: |
           python3 - <<'PY'
@@ -725,6 +749,30 @@ jobs:
 
       - name: Run Storage Tests and MinIO Provider Contracts
         run: mvn -f platform-storage/pom.xml clean verify -Pit
+
+      - name: Require Storage ArchUnit Guard Execution
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          report = Path(
+              "platform-storage/target/surefire-reports/"
+              "TEST-cn.flying.storage.architecture.StorageArchitectureTest.xml"
+          )
+          if not report.is_file():
+              sys.exit(f"Missing required Surefire ArchUnit report: {report}")
+
+          suite = ET.parse(report).getroot()
+          tests = int(suite.attrib.get("tests", "0"))
+          if tests <= 0:
+              sys.exit(f"StorageArchitectureTest tests={tests}; expected > 0")
+          for name in ("skipped", "failures", "errors"):
+              actual = int(suite.attrib.get(name, "-1"))
+              if actual != 0:
+                  sys.exit(f"StorageArchitectureTest {name}={actual}; expected 0")
+          PY
 
       - name: Require Direct Upload Fault Matrix and Load Smoke Execution
         run: |

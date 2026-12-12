@@ -7,11 +7,16 @@ import cn.flying.storage.core.S3Monitor;
 import cn.flying.storage.event.NodeTopologyChangeEvent;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 备用节点池管理器
@@ -22,6 +27,8 @@ import java.util.List;
 @Slf4j
 @Service
 public class StandbyPoolManager {
+
+    private static final String LOCK_KEY = "storage:standby:promote:lock";
 
     @Resource
     private FaultDomainManager faultDomainManager;
@@ -35,6 +42,14 @@ public class StandbyPoolManager {
     @Resource
     private ApplicationEventPublisher eventPublisher;
 
+    @Resource
+    private ObjectProvider<RedissonClient> redissonClientProvider;
+
+    private RedissonClient redissonClient;
+
+    @Value("${storage.standby.lock-timeout-seconds:60}")
+    private long lockTimeoutSeconds = 60L;
+
     /**
      * 定期检查故障域健康状态
      * 当活跃域节点低于最低要求时，触发备用节点提升
@@ -42,6 +57,9 @@ public class StandbyPoolManager {
      */
     @Scheduled(fixedDelay = 30000, initialDelay = 45000)
     public void checkDomainHealthAndPromote() {
+        if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            return;
+        }
         // 如果未启用故障域机制，跳过检查
         if (!faultDomainManager.isUsingFaultDomains()) {
             return;
@@ -53,7 +71,39 @@ public class StandbyPoolManager {
             return;
         }
 
-        // 遍历所有活跃域进行健康检查
+        RedissonClient client = resolveRedissonClient();
+        if (client == null) {
+            evaluateDomainsAndPromote();
+            return;
+        }
+
+        RLock lock = client.getLock(LOCK_KEY);
+        boolean acquired = false;
+        try {
+            acquired = lock.tryLock(0, lockTimeoutSeconds, TimeUnit.SECONDS);
+            if (!acquired) {
+                log.debug("Standby promotion lock is held by another instance; skipping check");
+                return;
+            }
+            evaluateDomainsAndPromote();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Standby promotion health check interrupted while acquiring lock");
+        } finally {
+            if (acquired) {
+                try {
+                    if (lock.isHeldByCurrentThread()) {
+                        lock.unlock();
+                    }
+                } catch (IllegalMonitorStateException e) {
+                    log.debug("Standby promotion lock lease expired before unlock: {}", e.getMessage());
+                }
+            }
+        }
+    }
+
+    /** Evaluates active domains and promotes standby nodes when healthy node counts fall below minimum. */
+    private void evaluateDomainsAndPromote() {
         for (String domainName : faultDomainManager.getActiveDomains()) {
             int healthyCount = faultDomainManager.countHealthyNodesInDomain(domainName);
             int minRequired = getMinNodesForDomain(domainName);
@@ -66,6 +116,14 @@ public class StandbyPoolManager {
                 promoteStandbyNodes(domainName, deficit);
             }
         }
+    }
+
+    /** Resolves an injected RedissonClient or test override when cluster coordination is active. */
+    private RedissonClient resolveRedissonClient() {
+        if (redissonClient != null) {
+            return redissonClient;
+        }
+        return redissonClientProvider != null ? redissonClientProvider.getIfAvailable() : null;
     }
 
     /**

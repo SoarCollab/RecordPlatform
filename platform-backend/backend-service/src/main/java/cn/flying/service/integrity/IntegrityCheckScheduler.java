@@ -1,5 +1,6 @@
 package cn.flying.service.integrity;
 
+import cn.flying.common.lock.DistributedLock;
 import cn.flying.dao.vo.file.IntegrityCheckStatsVO;
 import cn.flying.service.integrity.IntegrityCheckService.IntegrityCheckLevel;
 import io.micrometer.core.instrument.Counter;
@@ -64,6 +65,7 @@ public class IntegrityCheckScheduler {
      * Randomly selects check level based on configured probabilities.
      */
     @Scheduled(cron = "${integrity.check.schedule.cron:0 0 2 * * ?}")
+    @DistributedLock(key = "integrity:scheduled-check", leaseTime = 3600)
     public void runScheduledCheck() {
         IntegrityCheckLevel level = selectCheckLevel();
 

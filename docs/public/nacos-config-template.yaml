@@ -98,6 +98,17 @@ crypto:
     signed-proof-suite: ${CRYPTO_AGILITY_SIGNED_PROOF_SUITE:RP-SIGNED-PROOF-ZIP-V2}
     suite-lifecycle: {}
 
+# ==============================================================================
+# 旧路径日落控制开关（默认兼容开启，可在确认迁移完成后关闭）
+# ==============================================================================
+upload:
+  legacy-proxy:
+    enabled: ${UPLOAD_LEGACY_PROXY_ENABLED:true}
+
+proof:
+  legacy-bundle-v1-1:
+    enabled: ${PROOF_LEGACY_BUNDLE_V1_1_ENABLED:true}
+
 
 # ==============================================================================
 # RecordPlatform Storage Service Nacos 配置模板
@@ -113,6 +124,8 @@ crypto:
 # 分布式存储配置
 # ==============================================================================
 storage:
+  # Storage topology mode: FEDERATED (cross-domain replication) or DELEGATED (backing S3 cluster redundancy)
+  mode: ${STORAGE_MODE:FEDERATED}
   # --------------------------------------------------------------------------
   # 必须配置：活跃域列表（按优先级排序）
   # 单域模式（开发）：只配置一个域

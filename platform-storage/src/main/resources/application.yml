@@ -45,6 +45,8 @@ dubbo:
 
 # Storage 配置
 storage:
+  # Storage topology mode: FEDERATED (cross-domain replication) or DELEGATED (backing S3 cluster redundancy)
+  mode: ${STORAGE_MODE:FEDERATED}
   # 每个节点必须配置稳定的 physical-storage-id；同一底层存储的 DNS/端口别名必须复用同一值。
   # 多副本直传只把不同 physical-storage-id 计入仲裁，缺失或重复时失败关闭。
   # nodes:

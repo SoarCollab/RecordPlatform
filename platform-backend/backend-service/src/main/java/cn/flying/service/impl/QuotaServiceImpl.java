@@ -2,6 +2,7 @@ package cn.flying.service.impl;
 
 import cn.flying.common.constant.ResultEnum;
 import cn.flying.common.exception.GeneralException;
+import cn.flying.common.lock.DistributedLock;
 import cn.flying.common.tenant.TenantContext;
 import cn.flying.common.util.IdUtils;
 import cn.flying.dao.entity.QuotaPolicy;
@@ -284,6 +285,7 @@ public class QuotaServiceImpl implements QuotaService {
      * 定时触发配额对账任务。
      */
     @Scheduled(cron = "${quota.reconcile.cron:0 0/30 * * * ?}")
+    @DistributedLock(key = "quota:reconcile", leaseTime = 1800)
     public void scheduleQuotaReconcile() {
         reconcileUsageSnapshots();
     }

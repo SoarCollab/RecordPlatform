@@ -139,6 +139,19 @@ class RequiredCiWorkflowTest(unittest.TestCase):
         self.assertIn("attestations: write", release)
         self.assertIn("id-token: write", release)
 
+    def test_archunit_surefire_reports_are_non_skippable_ci_gates(self) -> None:
+        """Ensure backend and storage ArchUnit suites cannot be silently skipped."""
+
+        backend = job_block(self.test_workflow, "backend-test")
+
+        self.assertIn("Require Backend ArchUnit Guard Execution", backend)
+        self.assertIn("TEST-cn.flying.architecture.BackendArchitectureTest.xml", backend)
+        self.assertIn("Require Storage ArchUnit Guard Execution", backend)
+        self.assertIn(
+            "TEST-cn.flying.storage.architecture.StorageArchitectureTest.xml",
+            backend,
+        )
+
 
 class MonitoringImageTest(unittest.TestCase):
     """Prevent Jaeger v2 image and documentation image drift."""

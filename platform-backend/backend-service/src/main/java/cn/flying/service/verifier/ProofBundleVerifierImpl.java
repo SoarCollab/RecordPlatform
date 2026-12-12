@@ -25,7 +25,10 @@ import java.util.regex.Pattern;
 
 /**
  * Compatibility-only offline verifier for unsigned proof-bundle.v1.1 Merkle proof bundles.
+ *
+ * @deprecated Compatibility-only verifier for unsigned {@code proof-bundle.v1.1}; scheduled for sunset.
  */
+@Deprecated(since = "Wave-E3", forRemoval = false)
 @Service
 @RequiredArgsConstructor
 public class ProofBundleVerifierImpl implements ProofBundleVerifier {

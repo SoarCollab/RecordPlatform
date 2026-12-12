@@ -7,6 +7,10 @@ import cn.flying.storage.event.NodeTopologyChangeEvent;
 import cn.flying.storage.tenant.TenantContextUtil;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -34,6 +38,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Component
 public class DomainRecoveryListener {
 
+    private static final String LOCK_KEY = "storage:domain:recovery:lock";
+
     @Resource
     private DegradedWriteTracker degradedWriteTracker;
 
@@ -49,6 +55,14 @@ public class DomainRecoveryListener {
     @Resource
     private S3Monitor s3Monitor;
 
+    @Resource
+    private ObjectProvider<RedissonClient> redissonClientProvider;
+
+    private RedissonClient redissonClient;
+
+    @Value("${storage.degraded-write.recovery-lock-timeout-seconds:600}")
+    private long lockTimeoutSeconds = 600L;
+
     /**
      * 同步进行中标记，防止并发执行
      */
@@ -61,6 +75,9 @@ public class DomainRecoveryListener {
      */
     @EventListener
     public void onNodeTopologyChange(NodeTopologyChangeEvent event) {
+        if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            return;
+        }
         // 只处理节点上线事件
         if (event.getChangeType() != NodeTopologyChangeEvent.TopologyChangeType.NODE_ONLINE) {
             return;
@@ -126,6 +143,9 @@ public class DomainRecoveryListener {
      */
     @Scheduled(fixedDelay = 300_000, initialDelay = 60_000)
     public void checkPendingSyncs() {
+        if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            return;
+        }
         // 检查降级写入功能是否启用
         var degradedWriteConfig = storageProperties.getDegradedWrite();
         if (degradedWriteConfig == null || !degradedWriteConfig.isTrackForSync()) {
@@ -139,19 +159,59 @@ public class DomainRecoveryListener {
         }
 
         try {
-            List<DegradedWriteTracker.ClaimedDegradedWrite> pending =
-                    degradedWriteTracker.claimPendingSyncs();
-            if (pending.isEmpty()) {
+            RedissonClient client = resolveRedissonClient();
+            if (client == null) {
+                runPendingSyncBatch();
                 return;
             }
-            log.info("定时检查: 原子领取 {} 个待同步的降级写入", pending.size());
-
-            for (DegradedWriteTracker.ClaimedDegradedWrite claim : pending) {
-                trySync(claim);
+            RLock lock = client.getLock(LOCK_KEY);
+            boolean acquired = false;
+            try {
+                acquired = lock.tryLock(0, lockTimeoutSeconds, TimeUnit.SECONDS);
+                if (!acquired) {
+                    log.debug("Domain recovery lock is held by another instance; skipping scheduled check");
+                    return;
+                }
+                runPendingSyncBatch();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                log.warn("Scheduled domain recovery check interrupted while acquiring lock");
+            } finally {
+                if (acquired) {
+                    try {
+                        if (lock.isHeldByCurrentThread()) {
+                            lock.unlock();
+                        }
+                    } catch (IllegalMonitorStateException e) {
+                        log.debug("Domain recovery lock lease expired before unlock: {}", e.getMessage());
+                    }
+                }
             }
         } finally {
             syncInProgress.set(false);
         }
+    }
+
+    /** Claims and processes one batch of pending degraded writes. */
+    private void runPendingSyncBatch() {
+        List<DegradedWriteTracker.ClaimedDegradedWrite> pending =
+                degradedWriteTracker.claimPendingSyncs();
+        if (pending.isEmpty()) {
+            return;
+        }
+        log.info("定时检查: 原子领取 {} 个待同步的降级写入", pending.size());
+
+        for (DegradedWriteTracker.ClaimedDegradedWrite claim : pending) {
+            trySync(claim);
+        }
+    }
+
+    /** Resolves an injected RedissonClient or test override when cluster coordination is active. */
+    private RedissonClient resolveRedissonClient() {
+        if (redissonClient != null) {
+            return redissonClient;
+        }
+        return redissonClientProvider != null ? redissonClientProvider.getIfAvailable() : null;
     }
 
     /**

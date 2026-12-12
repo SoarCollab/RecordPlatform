@@ -43,6 +43,13 @@ public class ConsistencyRepairHealthIndicator implements HealthIndicator {
     @Override
     public Health health() {
         try {
+            if (storageProperties != null && storageProperties.isDelegatedMode()) {
+                return Health.up()
+                        .withDetail("mode", "delegated")
+                        .withDetail("reason", "Delegated storage mode enabled; redundancy handled by backing S3 cluster")
+                        .build();
+            }
+
             // 动态获取所有活跃域
             List<String> activeDomains = faultDomainManager.getActiveDomains();
 
