@@ -3,6 +3,7 @@ package cn.flying.service.impl;
 import cn.flying.common.constant.AnnouncementStatus;
 import cn.flying.common.constant.ResultEnum;
 import cn.flying.common.exception.GeneralException;
+import cn.flying.common.lock.DistributedLock;
 import cn.flying.common.tenant.TenantContext;
 import cn.flying.common.util.IdUtils;
 import cn.flying.dao.entity.Announcement;
@@ -204,6 +205,7 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
 
     @Override
     @Scheduled(fixedRate = 60000)
+    @DistributedLock(key = "announcement:publish-scheduled", leaseTime = 55)
     public void processScheduledAnnouncements() {
         Date now = new Date();
         tenantMapper.selectActiveTenantIds().forEach(tenantId -> {
@@ -237,6 +239,7 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
 
     @Override
     @Scheduled(fixedRate = 300000)
+    @DistributedLock(key = "announcement:expire", leaseTime = 240)
     public void processExpiredAnnouncements() {
         Date now = new Date();
         tenantMapper.selectActiveTenantIds().forEach(tenantId -> {

@@ -3,8 +3,11 @@ package cn.flying.service.verifier;
 import cn.flying.dao.vo.file.ProofBundleVO;
 
 /**
- * Verifies exported proof bundles without platform session, tenant context, or database access.
+ * Verifies exported unsigned JSON proof bundles without platform session, tenant context, or database access.
+ *
+ * @deprecated Compatibility-only verifier for unsigned {@code proof-bundle.v1.1}; scheduled for sunset.
  */
+@Deprecated(since = "Wave-E3", forRemoval = false)
 public interface ProofBundleVerifier {
 
     /**

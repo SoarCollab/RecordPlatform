@@ -26,9 +26,13 @@ import cn.flying.service.manifest.ChunkManifestView;
 import cn.flying.service.manifest.backfill.ManifestGovernanceStatusService;
 import cn.flying.service.remote.FileRemoteClient;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.Resource;
 import tools.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -38,12 +42,19 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Builds proof bundle JSON contracts from file, storage, chain, batch, and leaf metadata.
+ * Builds unsigned JSON proof bundle contracts from file, storage, chain, batch, and leaf metadata.
+ *
+ * @deprecated Scheduled for sunset in favor of signed Ed25519 JWS ZIP proof bundles; controlled via
+ *             {@code proof.legacy-bundle-v1-1.enabled}.
  */
+@Deprecated(since = "Wave-E3", forRemoval = false)
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class ProofBundleServiceImpl implements ProofBundleService {
+
+    public static final String METRIC_LEGACY_PATH_INVOCATIONS =
+            "record_platform_legacy_path_invocations_total";
 
     private static final String BUNDLE_TYPE = "RECORD_PLATFORM_MERKLE_FILE_PROOF";
     private static final String BUNDLE_VERSION = "1.0";
@@ -61,11 +72,34 @@ public class ProofBundleServiceImpl implements ProofBundleService {
     private final CryptoSuitePolicyService suitePolicy;
     private final AttestationBatchPersistenceService attestationBatchPersistenceService;
 
+    @Value("${proof.legacy-bundle-v1-1.enabled:true}")
+    private boolean legacyBundleV11Enabled = true;
+
+    @Resource
+    private ObjectProvider<MeterRegistry> meterRegistryProvider;
+
+    private MeterRegistry directMeterRegistry;
+
+    /**
+     * Enables or disables legacy unsigned proof-bundle v1.1 generation at runtime.
+     */
+    public void setLegacyBundleV11Enabled(boolean legacyBundleV11Enabled) {
+        this.legacyBundleV11Enabled = legacyBundleV11Enabled;
+    }
+
+    /**
+     * Injects a MeterRegistry directly for unit tests without a Spring container.
+     */
+    public void setMeterRegistry(MeterRegistry meterRegistry) {
+        this.directMeterRegistry = meterRegistry;
+    }
+
     /**
      * Export a proof bundle for a file version selected by internal file ID.
      */
     @Override
     public ProofBundleVO exportByFileId(Long userId, Long fileId) {
+        ensureLegacyBundleEnabled("exportByFileId");
         File file = loadAuthorizedFile(userId, fileId);
         AttestationLeaf leaf = findLatestLeafForFile(file);
         AttestationBatch batch = loadCompletedBatch(file.getTenantId(), leaf.getBatchId());
@@ -77,6 +111,7 @@ public class ProofBundleServiceImpl implements ProofBundleService {
      */
     @Override
     public ProofBundleVO exportByLeafId(Long userId, Long leafId) {
+        ensureLegacyBundleEnabled("exportByLeafId");
         Long tenantId = TenantContext.requireTenantId();
         if (leafId == null) {
             throw new GeneralException(ResultEnum.PARAM_IS_INVALID, "leafId 不能为空");
@@ -425,6 +460,37 @@ public class ProofBundleServiceImpl implements ProofBundleService {
         }
         Object chunkCount = params == null ? null : params.get("chunkCount");
         return chunkCount instanceof Number number ? number.intValue() : null;
+    }
+
+    /**
+     * Enforces the legacy proof-bundle v1.1 runtime sunset switch and records metric outcomes.
+     */
+    private void ensureLegacyBundleEnabled(String operation) {
+        if (!legacyBundleV11Enabled) {
+            recordLegacyBundleInvocation(operation, "blocked");
+            throw new GeneralException(
+                    ResultEnum.PARAM_IS_INVALID,
+                    "未签名证明包 v1.1 已停用，请使用签名版 ZIP 证明包 (.zip)");
+        }
+        recordLegacyBundleInvocation(operation, "allowed");
+    }
+
+    /**
+     * Records invocation metrics for legacy proof-bundle v1.1 exports when a MeterRegistry is available.
+     */
+    private void recordLegacyBundleInvocation(String operation, String outcome) {
+        MeterRegistry registry = directMeterRegistry;
+        if (registry == null && meterRegistryProvider != null) {
+            registry = meterRegistryProvider.getIfAvailable();
+        }
+        if (registry != null) {
+            registry.counter(
+                    METRIC_LEGACY_PATH_INVOCATIONS,
+                    "path", "proof_bundle_v1_1",
+                    "operation", operation,
+                    "outcome", outcome
+            ).increment();
+        }
     }
 
     /**

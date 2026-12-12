@@ -42,6 +42,12 @@ import java.util.Objects;
 public class FileKeyGrantService {
 
     public static final String PROTOCOL_GRANT_V1 = "grant-v1";
+    /**
+     * Legacy plaintext key delivery protocol; hard-expired past 2026-10-01T00:00:00Z.
+     *
+     * @deprecated Scheduled for removal; use {@link #PROTOCOL_GRANT_V1}.
+     */
+    @Deprecated(since = "Wave-E3", forRemoval = false)
     public static final String PROTOCOL_PLAINTEXT_V0 = "plaintext-v0";
 
     private static final String KEY_PREFIX = "file:key-grant:v1:";
@@ -208,12 +214,16 @@ public class FileKeyGrantService {
     }
 
     /**
-     * 在显式且未过期的迁移窗口内直接交付旧协议密钥。
+     * Delivers plaintext decryption keys only during the explicit migration window before hard expiry.
+     *
+     * @deprecated Hard-expired migration protocol; scheduled for removal.
      */
+    @Deprecated(since = "Wave-E3", forRemoval = false)
     public String deliverLegacyPlaintext(File file,
                                          FileKeyGrantEnvelopeBinding binding,
                                          Long actorId) {
         if (!isLegacyPlaintextAllowed()) {
+            recordLegacyPlaintextInvocation("blocked");
             metric("legacy", accessKind(binding), "disabled", "LEGACY_PROTOCOL_DISABLED");
             throw denied("LEGACY_PROTOCOL_DISABLED");
         }
@@ -221,8 +231,20 @@ public class FileKeyGrantService {
                         file, binding, actorId, "PLAINTEXT_V0_COMPATIBILITY")
                 .orElseThrow(() -> denied("KEY_NOT_AVAILABLE"));
         envelopeService.auditLegacyPlaintextDelivery(binding, actorId);
+        recordLegacyPlaintextInvocation("allowed");
         metric("legacy", accessKind(binding), "success");
         return initialKey;
+    }
+
+    private void recordLegacyPlaintextInvocation(String outcome) {
+        if (meterRegistry != null) {
+            meterRegistry.counter(
+                    "record_platform_legacy_path_invocations_total",
+                    "path", "plaintext_v0_key_delivery",
+                    "operation", "deliverLegacyPlaintext",
+                    "outcome", outcome
+            ).increment();
+        }
     }
 
     /**
