@@ -276,7 +276,8 @@ class FileServiceTest {
             List<String> fileHashes = List.of(FILE_HASH);
             int expireMinutes = 60;
 
-            when(fileMapper.selectCount(any())).thenReturn(1L);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH)));
             setupShareResultSuccess(SHARE_CODE);
             when(fileRemoteClient.shareFiles(any())).thenReturn(shareResult);
             when(fileShareMapper.selectTenantIdByShareCodeGlobally(SHARE_CODE)).thenReturn(null);
@@ -311,7 +312,8 @@ class FileServiceTest {
             // Given
             List<String> fileHashes = List.of(FILE_HASH);
 
-            when(fileMapper.selectCount(any())).thenReturn(1L);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH)));
             setupShareResultSuccess(SHARE_CODE);
             when(fileRemoteClient.shareFiles(any())).thenReturn(shareResult);
             when(fileShareMapper.selectTenantIdByShareCodeGlobally(SHARE_CODE)).thenReturn(null);
@@ -338,7 +340,8 @@ class FileServiceTest {
         @Test
         @DisplayName("should not log raw share code after creation")
         void shouldNotLogRawShareCodeAfterCreation() {
-            when(fileMapper.selectCount(any())).thenReturn(1L);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH)));
             setupShareResultSuccess(SHARE_CODE);
             when(fileRemoteClient.shareFiles(any())).thenReturn(shareResult);
             when(fileShareMapper.selectTenantIdByShareCodeGlobally(SHARE_CODE)).thenReturn(null);
@@ -415,13 +418,35 @@ class FileServiceTest {
         void shouldRejectSharingUnownedFiles() {
             // Given
             List<String> fileHashes = List.of(FILE_HASH);
-            when(fileMapper.selectCount(any())).thenReturn(0L); // User doesn't own the file
+            when(fileMapper.selectList(any())).thenReturn(List.of()); // User doesn't own the file
 
             // When & Then
             GeneralException ex = assertThrows(GeneralException.class, () ->
                     fileService.generateSharingCode(USER_ID, fileHashes, 60, ShareType.PUBLIC.getCode()));
 
             assertEquals(ResultEnum.PERMISSION_UNAUTHORIZED.getCode(), ex.getResultEnum().getCode());
+        }
+
+        @Test
+        @DisplayName("should allow sharing when user owns multiple records sharing the same file hash")
+        void shouldAllowSharingWhenUserOwnsMultipleRecordsWithSameHash() {
+            List<String> fileHashes = List.of(FILE_HASH);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH),
+                    new File().setId(2L).setUid(USER_ID).setFileHash(FILE_HASH)));
+            setupShareResultSuccess(SHARE_CODE);
+            when(fileRemoteClient.shareFiles(any())).thenReturn(shareResult);
+            when(fileShareMapper.selectTenantIdByShareCodeGlobally(SHARE_CODE)).thenReturn(null);
+            doAnswer(inv -> {
+                FileShare fs = inv.getArgument(0);
+                fs.setId(1L);
+                return 1;
+            }).when(fileShareMapper).insert(any(FileShare.class));
+
+            String result = fileService.generateSharingCode(USER_ID, fileHashes, 60, ShareType.PUBLIC.getCode());
+
+            assertEquals(SHARE_CODE, result);
+            verify(fileShareMapper).insert(any(FileShare.class));
         }
     }
 
@@ -1647,7 +1672,7 @@ class FileServiceTest {
 
             when(fileShareMapper.selectByShareCode(SHARE_CODE)).thenReturn(share);
             when(fileMapper.selectList(any())).thenReturn(List.of(sourceFile));
-            when(fileSourceMapper.selectByFileId(99L, 1L)).thenReturn(null);
+            when(fileSourceMapper.selectByFileIds(List.of(99L), 1L)).thenReturn(List.of());
             when(fileMapper.insert(any(File.class))).thenReturn(1);
 
             MDC.put(Const.ATTR_USER_ID, String.valueOf(USER_ID));
@@ -2967,7 +2992,8 @@ class FileServiceTest {
         @Test
         @DisplayName("should throw blockchain error when share code is empty")
         void shouldThrowBlockchainErrorWhenShareCodeIsEmpty() {
-            when(fileMapper.selectCount(any())).thenReturn(1L);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH)));
             when(fileRemoteClient.shareFiles(any())).thenReturn(Result.success(""));
 
             GeneralException ex = assertThrows(GeneralException.class, () ->

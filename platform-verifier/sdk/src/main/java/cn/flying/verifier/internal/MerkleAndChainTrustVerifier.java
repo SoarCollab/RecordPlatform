@@ -66,7 +66,19 @@ public final class MerkleAndChainTrustVerifier {
             VerificationSummaryBuilder summary,
             Instant verifiedAt
     ) {
-        resolveCurrentStatus(evidence.manifest(), context, checks, summary, verifiedAt);
+        if (evidence == null) {
+            checks.indeterminate("status.current", "status", VerificationCode.STATUS_UNAVAILABLE,
+                    "Current proof status is unavailable without signed proof evidence");
+            checks.indeterminate("chain.live-root", "chain", VerificationCode.LIVE_CHAIN_UNKNOWN,
+                    "Live chain verification requires signed proof evidence");
+            return;
+        }
+        if (evidence.manifest() == null) {
+            checks.indeterminate("status.current", "status", VerificationCode.STATUS_UNAVAILABLE,
+                    "Current proof status is unavailable without signed manifest evidence");
+        } else {
+            resolveCurrentStatus(evidence.manifest(), context, checks, summary, verifiedAt);
+        }
         resolveLiveChain(evidence, context, checks, summary);
     }
 
@@ -254,7 +266,7 @@ public final class MerkleAndChainTrustVerifier {
             return;
         }
         ChainRootEvidence live = resolution.value();
-        boolean matches = ChainRootEvidence.SCHEMA_VERSION.equals(live.schemaVersion())
+        boolean identityMatches = ChainRootEvidence.SCHEMA_VERSION.equals(live.schemaVersion())
                 && Objects.equals(query.chainType(), live.chainType())
                 && Objects.equals(query.chainId(), live.chainId())
                 && Objects.equals(query.groupId(), live.groupId())
@@ -264,7 +276,7 @@ public final class MerkleAndChainTrustVerifier {
                 && sameTransactionHash(query.expectedTransactionHash(), live.transactionHash())
                 && live.blockNumber() != null
                 && live.blockNumber() >= 0;
-        if (matches) {
+        if (identityMatches) {
             summary.liveBlockNumber = live.blockNumber();
             summary.liveChainSource = live.source();
             checks.pass("chain.live-root", "chain", VerificationCode.LIVE_CHAIN_MATCH,

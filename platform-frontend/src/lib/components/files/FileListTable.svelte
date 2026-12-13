@@ -182,6 +182,7 @@
                     class="h-8 w-8"
                     onclick={() => onNavigateDetail(file.fileHash)}
                     title="详情"
+                    aria-label="详情"
                   >
                     <svg
                       class="h-4 w-4"
@@ -218,6 +219,7 @@
                       onclick={() => onDownload(file)}
                       disabled={isDownloading}
                       title={isDownloading ? "下载中..." : "下载"}
+                      aria-label={isDownloading ? "下载中..." : "下载"}
                     >
                       {#if isDownloading}
                         <svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24">
@@ -258,6 +260,7 @@
                       class="h-8 w-8"
                       onclick={() => onOpenShare(file)}
                       title="分享"
+                      aria-label="分享"
                     >
                       <svg
                         class="h-4 w-4"
@@ -280,6 +283,7 @@
                     class="text-destructive hover:text-destructive h-8 w-8"
                     onclick={() => onOpenDelete(file)}
                     title="删除"
+                    aria-label="删除"
                   >
                     <svg
                       class="h-4 w-4"

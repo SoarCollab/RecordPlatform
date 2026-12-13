@@ -26,11 +26,6 @@ public record ParsedProofEvidence(
         return fileHashBytes.clone();
     }
 
-    /** Returns a defensive copy of the raw {@code file.hash} entry bytes. */
-    public byte[] archiveFileHashBytes() {
-        return fileHashBytes.clone();
-    }
-
     @Override
     public boolean equals(Object other) {
         if (this == other) {

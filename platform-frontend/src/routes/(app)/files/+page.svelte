@@ -42,6 +42,7 @@
   let selectedFileIds = $state<Set<string>>(new Set());
   let isBatchStarting = $state(false);
   let isRetryingFailed = $state(false);
+  let loadRequestSeq = 0;
 
   const MAX_BATCH_FILES = 100;
   const MAX_BATCH_TOTAL_SIZE = 500 * 1024 * 1024;
@@ -123,6 +124,7 @@
       return;
     }
 
+    const requestSeq = ++loadRequestSeq;
     const previousPage = page;
     page = targetPage;
     if (!silent) loading = true;
@@ -135,10 +137,16 @@
         startTime: toQueryDateTime(startTime),
         endTime: toQueryDateTime(endTime),
       });
+      if (requestSeq !== loadRequestSeq) {
+        return;
+      }
       files = result.records;
       total = result.total;
       pruneSelectedFiles();
     } catch (err) {
+      if (requestSeq !== loadRequestSeq) {
+        return;
+      }
       page = previousPage;
       if (!silent)
         notifications.error(
@@ -146,7 +154,7 @@
           err instanceof Error ? err.message : "请稍后重试",
         );
     } finally {
-      if (!silent) loading = false;
+      if (!silent && requestSeq === loadRequestSeq) loading = false;
     }
   }
 

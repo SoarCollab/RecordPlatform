@@ -849,7 +849,12 @@ class FileCollaboratorsCoverageTest {
             assertThatThrownBy(() -> shareCommandService.generateSharingCode(1L, List.of("h1"), null, null, repo))
                     .isInstanceOf(GeneralException.class);
 
-            when(repo.count(any())).thenReturn(0L, 1L, 1L);
+            File ownedFile = new File().setId(10L).setFileHash("h1");
+            when(repo.list(any())).thenReturn(
+                    List.of(),
+                    List.of(ownedFile),
+                    List.of(ownedFile),
+                    List.of(ownedFile));
             assertThatThrownBy(() -> shareCommandService.generateSharingCode(1L, List.of("h1"), 10, 0, repo))
                     .isInstanceOf(GeneralException.class);
 
@@ -865,8 +870,6 @@ class FileCollaboratorsCoverageTest {
                     .isInstanceOf(GeneralException.class);
 
             when(shareValidation.findShareTenantIdGlobally("SHARE-2")).thenReturn(null);
-            when(repo.count(any())).thenReturn(1L);
-            when(repo.list(any())).thenReturn(List.of(new File().setId(10L).setFileHash("h1")));
             assertThat(shareCommandService.generateSharingCode(1L, List.of("h1"), 10, null, repo))
                     .isEqualTo("SHARE-2");
             verify(fileShareMapper).insert(any(FileShare.class));
@@ -938,7 +941,8 @@ class FileCollaboratorsCoverageTest {
 
             // Happy path with recipient userId=3 and existing FileSource (depth = 2 + 1)
             MDC.put(Const.ATTR_USER_ID, "3");
-            when(fileSourceMapper.selectByFileId(10L, 1L)).thenReturn(new FileSource().setDepth(2));
+            when(fileSourceMapper.selectByFileIds(List.of(10L), 1L))
+                    .thenReturn(List.of(new FileSource().setFileId(10L).setDepth(2)));
             try (MockedStatic<IdUtils> idMock = mockStatic(IdUtils.class)) {
                 idMock.when(IdUtils::nextEntityId).thenReturn(500L);
                 shareCommandService.saveShareFile(List.of("10"), "S1", "1.1.1.1", repo);

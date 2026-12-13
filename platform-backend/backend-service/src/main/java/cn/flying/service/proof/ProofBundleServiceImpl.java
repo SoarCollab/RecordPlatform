@@ -55,9 +55,6 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class ProofBundleServiceImpl implements ProofBundleService {
 
-    public static final String METRIC_LEGACY_PATH_INVOCATIONS =
-            LegacyPathTelemetry.METRIC_NAME;
-
     private static final String BUNDLE_TYPE = "RECORD_PLATFORM_MERKLE_FILE_PROOF";
     private static final String BUNDLE_VERSION = "1.0";
     private static final String PLATFORM = "RecordPlatform";
@@ -88,11 +85,17 @@ public class ProofBundleServiceImpl implements ProofBundleService {
     private volatile MeterRegistry directMeterRegistry;
 
     /**
-     * Enables or disables legacy unsigned proof-bundle v1.1 generation via runtime/test hooks.
+     * Enables or disables legacy unsigned proof-bundle v1.1 generation via runtime/test hooks (primarily for tests).
      */
     public void setLegacyBundleV11Enabled(boolean legacyBundleV11Enabled) {
-        this.legacyBundleV11Enabled = legacyBundleV11Enabled;
         this.legacyBundleV11Override = legacyBundleV11Enabled;
+    }
+
+    /**
+     * Clears the runtime override so the switch falls back to live {@link Environment}/{@code @Value} resolution.
+     */
+    public void clearLegacyBundleV11Override() {
+        this.legacyBundleV11Override = null;
     }
 
     /**

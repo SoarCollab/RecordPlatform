@@ -57,8 +57,6 @@ public class DomainRecoveryListener {
     @Resource
     private ObjectProvider<RedissonClient> redissonClientProvider;
 
-    private RedissonClient redissonClient;
-
     /**
      * 同步进行中标记，防止并发执行
      */
@@ -164,7 +162,14 @@ public class DomainRecoveryListener {
             boolean acquired = false;
             try {
                 // Omit explicit leaseTime so Redisson watchdog renews the lock while recovery runs
-                acquired = lock.tryLock(0, TimeUnit.SECONDS);
+                try {
+                    acquired = lock.tryLock(0, TimeUnit.SECONDS);
+                } catch (RuntimeException lockError) {
+                    log.warn("Domain recovery lock acquisition failed, running without cluster lock: {}",
+                            lockError.getMessage());
+                    runPendingSyncBatch();
+                    return;
+                }
                 if (!acquired) {
                     log.debug("Domain recovery lock is held by another instance; skipping scheduled check");
                     return;
@@ -203,11 +208,8 @@ public class DomainRecoveryListener {
         }
     }
 
-    /** Resolves an injected RedissonClient or test override when cluster coordination is active. */
+    /** Resolves an available RedissonClient when cluster coordination is active. */
     private RedissonClient resolveRedissonClient() {
-        if (redissonClient != null) {
-            return redissonClient;
-        }
         return redissonClientProvider != null ? redissonClientProvider.getIfAvailable() : null;
     }
 

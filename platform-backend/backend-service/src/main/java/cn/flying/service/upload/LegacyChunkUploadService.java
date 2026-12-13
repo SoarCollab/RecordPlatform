@@ -77,9 +77,6 @@ import java.util.concurrent.Executor;
 @RequiredArgsConstructor
 public class LegacyChunkUploadService {
 
-    public static final String METRIC_LEGACY_PATH_INVOCATIONS =
-            LegacyPathTelemetry.METRIC_NAME;
-
     private final FileUploadRedisStateManager redisStateManager;
     private final EncryptionStrategyFactory encryptionStrategyFactory;
     private final FramedAeadWriter framedAeadWriter;
@@ -101,11 +98,17 @@ public class LegacyChunkUploadService {
     private volatile MeterRegistry directMeterRegistry;
 
     /**
-     * Enables or disables legacy backend-proxied chunk upload session creation via runtime/test hooks.
+     * Enables or disables legacy backend-proxied chunk upload session creation via runtime/test hooks (primarily for tests).
      */
     public void setLegacyProxyEnabled(boolean legacyProxyEnabled) {
-        this.legacyProxyEnabled = legacyProxyEnabled;
         this.legacyProxyOverride = legacyProxyEnabled;
+    }
+
+    /**
+     * Clears the runtime override so the switch falls back to live {@link Environment}/{@code @Value} resolution.
+     */
+    public void clearLegacyProxyOverride() {
+        this.legacyProxyOverride = null;
     }
 
     /**

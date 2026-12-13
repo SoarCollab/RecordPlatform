@@ -44,6 +44,7 @@
   <Dialog.Content class="max-h-[90vh] max-w-3xl overflow-y-auto">
     <Dialog.Header>
       <Dialog.Title>文件详情</Dialog.Title>
+      <Dialog.Description>查看文件元数据、分享链路与访问日志</Dialog.Description>
     </Dialog.Header>
 
     {#if detailLoading}

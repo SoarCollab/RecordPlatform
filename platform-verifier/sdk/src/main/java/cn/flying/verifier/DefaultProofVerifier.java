@@ -32,16 +32,11 @@ public final class DefaultProofVerifier implements ProofVerifier {
 
     /** Creates the default strict verifier. */
     public DefaultProofVerifier() {
-        this(new CanonicalJson(), new ProofArchiveReader());
-    }
-
-    /** Creates a verifier with explicit shared parser components for deterministic tests. */
-    DefaultProofVerifier(CanonicalJson canonicalJson, ProofArchiveReader archiveReader) {
-        CanonicalJson json = Objects.requireNonNull(canonicalJson);
-        this.archiveReader = Objects.requireNonNull(archiveReader);
-        this.evidenceValidator = new ProofBundleEvidenceValidator(json);
+        CanonicalJson canonicalJson = new CanonicalJson();
+        this.archiveReader = new ProofArchiveReader();
+        this.evidenceValidator = new ProofBundleEvidenceValidator(canonicalJson);
         this.contentVerifier = new OriginalFileContentVerifier();
-        this.signatureVerifier = new Ed25519JwsSignatureVerifier(json);
+        this.signatureVerifier = new Ed25519JwsSignatureVerifier(canonicalJson);
         this.merkleAndChainVerifier = new MerkleAndChainTrustVerifier();
     }
 

@@ -5,19 +5,16 @@ import cn.flying.storage.config.StorageProperties;
 import cn.flying.storage.core.S3ClientManager;
 import cn.flying.storage.core.S3ClientManager.TopologyLease;
 import cn.flying.storage.core.S3Monitor;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
-import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
@@ -70,15 +67,35 @@ public class DirectUploadPromotionService {
     private final MeterRegistry meterRegistry;
     private final CrossEndpointStreamer crossEndpointStreamer;
     private final SameEndpointCopier sameEndpointCopier;
-
-    private final Cache<String, Boolean> bucketExistenceCache = Caffeine.newBuilder()
-            .expireAfterWrite(30, TimeUnit.MINUTES)
-            .maximumSize(256)
-            .build();
+    private final StorageBucketSupport bucketSupport;
 
     /**
      * Constructs the promotion orchestrator with storage dependencies and bounded upload executor.
      */
+    DirectUploadPromotionService(
+            S3ClientManager clientManager,
+            S3Monitor s3Monitor,
+            StorageProperties storageProperties,
+            ConsistencyRepairService consistencyRepairService,
+            DegradedWriteTracker degradedWriteTracker,
+            DirectUploadLockManager lockManager,
+            DirectUploadStagingTracker stagingTracker,
+            DirectUploadPromotionReceiptStore receiptStore,
+            DirectUploadOperationIntentStore operationIntentStore,
+            ExecutorService uploadExecutor,
+            MeterRegistry meterRegistry,
+            CrossEndpointStreamer crossEndpointStreamer,
+            SameEndpointCopier sameEndpointCopier
+    ) {
+        this(clientManager, s3Monitor, storageProperties, consistencyRepairService, degradedWriteTracker,
+                lockManager, stagingTracker, receiptStore, operationIntentStore, uploadExecutor, meterRegistry,
+                crossEndpointStreamer, sameEndpointCopier, new StorageBucketSupport());
+    }
+
+    /**
+     * Constructs the promotion orchestrator with shared bucket support.
+     */
+    @Autowired
     public DirectUploadPromotionService(
             S3ClientManager clientManager,
             S3Monitor s3Monitor,
@@ -92,7 +109,8 @@ public class DirectUploadPromotionService {
             @Qualifier("storageUploadExecutor") ExecutorService uploadExecutor,
             MeterRegistry meterRegistry,
             CrossEndpointStreamer crossEndpointStreamer,
-            SameEndpointCopier sameEndpointCopier
+            SameEndpointCopier sameEndpointCopier,
+            StorageBucketSupport bucketSupport
     ) {
         this.clientManager = clientManager;
         this.s3Monitor = s3Monitor;
@@ -107,6 +125,7 @@ public class DirectUploadPromotionService {
         this.meterRegistry = meterRegistry;
         this.crossEndpointStreamer = crossEndpointStreamer;
         this.sameEndpointCopier = sameEndpointCopier;
+        this.bucketSupport = Objects.requireNonNull(bucketSupport, "bucketSupport");
     }
 
     /**
@@ -449,7 +468,7 @@ public class DirectUploadPromotionService {
             throw new IllegalStateException("direct-upload target node is offline: " + targetNode);
         }
         S3Client targetClient = requireClient(targetNode, attempt.topology());
-        ensureBucketExists(targetClient, targetNode, attempt);
+        bucketSupport.ensureBucketExists(targetClient, targetNode, attempt);
 
         if (sameEndpointCopier.hasSameEndpoint(part.sourceNode(), targetNode, attempt.topology())) {
             try {
@@ -968,49 +987,6 @@ public class DirectUploadPromotionService {
                 throw e;
             }
         }
-    }
-
-    private void ensureBucketExists(
-            S3Client client,
-            String nodeName,
-            DirectUploadPromotionAttempt attempt
-    ) {
-        attempt.ensureActive("target bucket HEAD");
-        String topologyBucketKey = attempt.topology().revision() + ":" + nodeName;
-        if (Boolean.TRUE.equals(bucketExistenceCache.getIfPresent(topologyBucketKey))) {
-            return;
-        }
-        try {
-            client.headBucket(HeadBucketRequest.builder()
-                    .bucket(nodeName)
-                    .overrideConfiguration(DirectUploadTransferSupport.requestOverrideConfiguration(
-                            attempt.deadlineNanos(), "target bucket HEAD", attempt.partIndex()))
-                    .build());
-            attempt.ensureActive("target bucket HEAD");
-        } catch (NoSuchBucketException e) {
-            createBucket(client, nodeName, attempt);
-        } catch (S3Exception e) {
-            if (e.statusCode() == 404) {
-                createBucket(client, nodeName, attempt);
-            } else {
-                throw e;
-            }
-        }
-        bucketExistenceCache.put(topologyBucketKey, true);
-    }
-
-    private void createBucket(
-            S3Client client,
-            String nodeName,
-            DirectUploadPromotionAttempt attempt
-    ) {
-        attempt.ensureAuthorized("target bucket CREATE");
-        client.createBucket(CreateBucketRequest.builder()
-                .bucket(nodeName)
-                .overrideConfiguration(DirectUploadTransferSupport.requestOverrideConfiguration(
-                        attempt.deadlineNanos(), "target bucket CREATE", attempt.partIndex()))
-                .build());
-        attempt.ensureAuthorized("target bucket CREATE");
     }
 
     private S3Client requireClient(String nodeName, TopologyLease topology) {

@@ -41,6 +41,19 @@ public final class OriginalFileContentVerifier {
             VerificationAccumulator checks,
             VerificationSummaryBuilder summary
     ) {
+        if (evidence == null) {
+            checks.fail(
+                    "chunks.contract",
+                    "content",
+                    VerificationCode.CHUNK_MANIFEST_INVALID,
+                    "Chunk evidence schema, hashes, order, count, or total size is invalid");
+            checks.indeterminate(
+                    "content.original",
+                    "content",
+                    VerificationCode.CHUNK_MANIFEST_INVALID,
+                    "Original-file hashing was skipped because signed chunk evidence is invalid");
+            return;
+        }
         if (validateChunkManifestShape(evidence, limits, checks)) {
             verifyOriginalFile(originalFile, evidence, limits, checks, summary);
         } else {
@@ -175,7 +188,7 @@ public final class OriginalFileContentVerifier {
             }
             String computed = ProofHashes.formatDigest(wholeDigest.digest());
             summary.computedContentHash = computed;
-            String fileHashEntry = parseFileHashEntry(evidence.archiveFileHashBytes());
+            String fileHashEntry = parseFileHashEntry(evidence.fileHashBytes());
             boolean fullHashMatches = ProofHashes.equalsSha256(computed, fileHashEntry)
                     && ProofHashes.equalsSha256(computed, chunk.contentHash());
             if (fullHashMatches) {

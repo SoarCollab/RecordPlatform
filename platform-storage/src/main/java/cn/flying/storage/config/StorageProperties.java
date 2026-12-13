@@ -545,7 +545,7 @@ public class StorageProperties {
      * @return true when {@code storage.mode == DELEGATED}
      */
     public boolean isDelegatedMode() {
-        return mode == StorageMode.DELEGATED;
+        return StorageMode.DELEGATED == mode;
     }
 
     /**
@@ -648,6 +648,10 @@ public class StorageProperties {
      */
     @PostConstruct
     public void validate() {
+        if (mode == null) {
+            log.warn("storage.mode is null; falling back to FEDERATED mode.");
+            mode = StorageMode.FEDERATED;
+        }
         validateDegradedWriteTracking();
         if (activeDomains == null || activeDomains.isEmpty()) {
             boolean hasNodes = nodes != null && !nodes.isEmpty();
@@ -676,6 +680,9 @@ public class StorageProperties {
                 log.warn("Storage is in DELEGATED mode; replication.factor={} is ignored and overridden to 1.",
                         replication.getFactor());
             }
+            if (degradedWrite != null && degradedWrite.isEnabled()) {
+                log.warn("Storage is in DELEGATED mode; degraded-write configuration is ignored and replica repair is delegated to the backing S3 engine.");
+            }
             log.info("Storage running in DELEGATED mode (activeDomains={}); cross-domain replication, standby promotion, and degraded-write sync are delegated to the backing S3 engine.",
                     activeDomains);
         } else if (isSingleDomainMode()) {
@@ -690,13 +697,15 @@ public class StorageProperties {
         log.info("Storage configuration validated: activeDomains={}, replicationFactor={}, quorum={}, standbyDomain={}, degradedWrite={}, externalEndpoint={}, directUploadBufferBytes={}, directUploadMaxPartBytes={}",
                 activeDomains, effectiveReplicationFactor, effectiveQuorum,
                 isStandbyEnabled() ? standbyDomain : "disabled",
-                degradedWrite != null && degradedWrite.isEnabled()
+                isDelegatedMode()
+                        ? "delegated"
+                        : (degradedWrite != null && degradedWrite.isEnabled()
                         ? "enabled(min=" + degradedWrite.getMinReplicas()
                         + ",maxSyncFailures=" + degradedWrite.getEffectiveMaxSyncFailures()
                         + ",syncBatchSize=" + degradedWrite.getEffectiveSyncBatchSize()
                         + ",repairTimeoutSeconds=" + degradedWrite.getEffectiveRepairTimeoutSeconds()
                         + ",claimLeaseSeconds=" + degradedWrite.getEffectiveClaimLeaseSeconds() + ")"
-                        : "disabled",
+                        : "disabled"),
                 hasExternalEndpoint() ? getEffectiveExternalEndpoint() : "disabled",
                 getDirectUpload().getEffectiveStreamBufferBytes(),
                 getDirectUpload().getEffectiveMaxPartSizeBytes());

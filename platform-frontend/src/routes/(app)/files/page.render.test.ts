@@ -134,4 +134,40 @@ describe("user files page", () => {
       view.getByDisplayValue("https://example.com/share/SHARE123"),
     ).toBeTruthy();
   });
+
+  it("ignores stale responses when search supersedes an in-flight request", async () => {
+    let resolvePage2!: (value: unknown) => void;
+    let resolveSearch!: (value: unknown) => void;
+    const page2Promise = new Promise((res) => (resolvePage2 = res));
+    const searchPromise = new Promise((res) => (resolveSearch = res));
+
+    const view = render(FilesPage);
+    await waitFor(() => expect(view.getByText("contract.pdf")).toBeTruthy());
+
+    fileApiMocks.getFiles.mockReturnValueOnce(page2Promise);
+    await fireEvent.click(view.getByRole("button", { name: "下一页" }));
+
+    fileApiMocks.getFiles.mockReturnValueOnce(searchPromise);
+    await fireEvent.input(view.getByPlaceholderText("搜索文件名..."), {
+      target: { value: "fresh" },
+    });
+    await fireEvent.click(view.getByRole("button", { name: "搜索" }));
+
+    resolveSearch({
+      records: [createFileRecord("file-fresh", "fresh-result.pdf")],
+      total: 1,
+    });
+    await waitFor(() =>
+      expect(view.getByText("fresh-result.pdf")).toBeTruthy(),
+    );
+
+    resolvePage2({
+      records: [createFileRecord("file-stale", "stale-page2.pdf")],
+      total: 15,
+    });
+    await Promise.resolve();
+
+    expect(view.getByText("fresh-result.pdf")).toBeTruthy();
+    expect(view.queryByText("stale-page2.pdf")).toBeNull();
+  });
 });

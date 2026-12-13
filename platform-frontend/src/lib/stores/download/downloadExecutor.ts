@@ -45,52 +45,63 @@ async function transferDownloadParts(
   progressStatus: "downloading" | "streaming",
   ctx: DownloadExecutorContext,
 ): Promise<DownloadStreamMetrics> {
-  const initialKey = await consumeFetchedDownloadKey(fetchedKeyContext);
+  const consumedInitialKey = await consumeFetchedDownloadKey(fetchedKeyContext);
   const { updateTask } = ctx;
   const totalChunks = fetchedKeyContext.decryptInfo.chunkCount;
-  let metrics: DownloadStreamMetrics;
-
-  if (fetchedKeyContext.metadata) {
-    metrics = await executeBoundedDownload({
-      metadata: fetchedKeyContext.metadata,
-      initialKey,
-      expectedFileHash: task.fileHash,
-      sink,
-      metrics: metricsTracker,
-      signal,
-      refreshMetadata: () => refreshBoundedDownloadMetadata(task, updateTask),
-      onPartComplete: (completed, total) => {
-        updateTask(task.id, {
-          status: progressStatus,
-          downloadedChunks: completed,
-          progress: Math.round((completed / total) * 100),
-        });
-      },
+  const onPartComplete = (completed: number, total: number) => {
+    updateTask(task.id, {
+      status: progressStatus,
+      downloadedChunks: completed,
+      progress: Math.round((completed / total) * 100),
     });
-  } else {
-    metrics = await executeLegacyFallbackDownload({
-      urls: fetchedKeyContext.urls,
-      fileSize: fetchedKeyContext.decryptInfo.fileSize,
-      totalChunks,
-      initialKey,
-      encrypted: !isPlainDownload(fetchedKeyContext.encryptionAlgorithm),
-      sink,
-      signal,
-      metrics: metricsTracker,
-      onPartComplete: (completed, total) => {
-        updateTask(task.id, {
-          status: progressStatus,
-          downloadedChunks: completed,
-          progress: Math.round((completed / total) * 100),
-        });
-      },
-    });
-  }
+  };
+  const transferOptions = fetchedKeyContext.metadata
+    ? {
+        kind: "bounded" as const,
+        options: {
+          metadata: fetchedKeyContext.metadata,
+          initialKey: consumedInitialKey,
+          expectedFileHash: task.fileHash,
+          sink,
+          metrics: metricsTracker,
+          signal,
+          refreshMetadata: () =>
+            refreshBoundedDownloadMetadata(task, updateTask),
+          onPartComplete,
+        },
+      }
+    : {
+        kind: "legacy" as const,
+        options: {
+          urls: fetchedKeyContext.urls,
+          fileSize: fetchedKeyContext.decryptInfo.fileSize,
+          totalChunks,
+          initialKey: consumedInitialKey,
+          encrypted: !isPlainDownload(fetchedKeyContext.encryptionAlgorithm),
+          sink,
+          signal,
+          metrics: metricsTracker,
+          onPartComplete,
+        },
+      };
 
-  if (signal.aborted) {
-    throw new Error("Download cancelled");
+  try {
+    const metrics: DownloadStreamMetrics =
+      transferOptions.kind === "bounded"
+        ? await executeBoundedDownload(transferOptions.options)
+        : await executeLegacyFallbackDownload(transferOptions.options);
+
+    if (signal.aborted) {
+      throw new Error("Download cancelled");
+    }
+    return metrics;
+  } finally {
+    transferOptions.options.initialKey = null;
+    fetchedKeyContext.legacyInitialKey = null;
+    if (fetchedKeyContext.metadata) {
+      fetchedKeyContext.metadata.initialKey = undefined;
+    }
   }
-  return metrics;
 }
 
 function handleExecutionFailure(
@@ -186,7 +197,7 @@ async function fetchAndApplyMetadata(
 /**
  * Executes an in-memory bounded download (<= 64 MiB) and triggers browser Blob save.
  */
-export async function executeDownload(
+async function executeDownload(
   task: DownloadTask,
   ctx: DownloadExecutorContext,
 ): Promise<void> {
@@ -243,7 +254,7 @@ export async function executeDownload(
 /**
  * Executes a streaming download directly to disk via the File System Access API.
  */
-export async function executeStreamingDownload(
+async function executeStreamingDownload(
   task: DownloadTask,
   ctx: DownloadExecutorContext,
 ): Promise<void> {
@@ -330,7 +341,7 @@ export async function executeStreamingDownload(
 /**
  * Marks tasks that attempt an unbounded fallback as failed without entering Blob allocation.
  */
-export function rejectUnboundedDownload(
+function rejectUnboundedDownload(
   taskId: string,
   ctx: DownloadExecutorContext,
   reason = UNSUPPORTED_LARGE_DOWNLOAD_MESSAGE,

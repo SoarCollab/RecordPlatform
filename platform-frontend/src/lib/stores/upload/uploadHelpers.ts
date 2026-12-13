@@ -6,12 +6,14 @@ import type {
   DirectUploadPartRequest,
   DirectUploadPartUrlVO,
 } from "$api/types";
+import { bytesToHex } from "$utils/downloadIntegrity";
 import {
   CHUNK_CONFIG,
+  DEFAULT_CHUNK_SIZE,
   DIRECT_UPLOAD_CHECKSUM_ALGORITHM,
   DIRECT_UPLOAD_HASH_PREFIX,
   DIRECT_URL_EXPIRY_BUFFER_MS,
-  MAX_CONCURRENT_CHUNKS,
+  MAX_CONCURRENT_HASH_WORKERS,
   RESULT_DATA_NONE_CODE,
   UPLOAD_SESSION_NOT_FOUND_CODE,
   type UploadTask,
@@ -35,15 +37,9 @@ export function calculateOptimalChunkSize(fileSize: number): number {
 
 export function calculateChunks(
   fileSize: number,
-  chunkSize: number = CHUNK_CONFIG.RULES[1].chunkSize,
+  chunkSize: number = DEFAULT_CHUNK_SIZE,
 ): number {
   return Math.ceil(fileSize / chunkSize);
-}
-
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes)
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
 }
 
 /**
@@ -76,7 +72,7 @@ export async function buildDirectUploadParts(
   }
   const parts = new Array<DirectUploadPartRequest>(totalChunks);
   let nextIndex = 0;
-  const workerCount = Math.min(MAX_CONCURRENT_CHUNKS, totalChunks);
+  const workerCount = Math.min(MAX_CONCURRENT_HASH_WORKERS, totalChunks);
 
   const runWorker = async (): Promise<void> => {
     while (nextIndex < totalChunks) {

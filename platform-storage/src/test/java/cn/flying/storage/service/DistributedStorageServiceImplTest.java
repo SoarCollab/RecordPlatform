@@ -472,6 +472,21 @@ class DistributedStorageServiceImplTest {
 
             assertThat(result.getCode()).isEqualTo(ResultEnum.PARAM_IS_INVALID.getCode());
         }
+
+        @Test
+        @DisplayName("Should return error when requested chunk object is missing on all candidate nodes")
+        void shouldReturnErrorWhenObjectMissing() {
+            String missingHash = "hash-missing";
+            String chunkPath = TenantContextUtil.buildChunkPath(missingHash);
+            when(faultDomainManager.getCandidateNodes(missingHash)).thenReturn(Collections.emptyList());
+
+            Result<List<byte[]>> result = storageService.getFileListByHash(
+                    Collections.singletonList(chunkPath),
+                    Collections.singletonList(missingHash));
+
+            assertThat(result.getCode()).isEqualTo(ResultEnum.FILE_SERVICE_ERROR.getCode());
+            assertThat(result.getData()).isEmpty();
+        }
     }
 
     @Nested

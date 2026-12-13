@@ -16,6 +16,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.Status;
 import org.springframework.context.ApplicationEventPublisher;
@@ -72,6 +73,9 @@ class StorageDelegationAndLockTest {
 
     @Mock
     private RedissonClient redissonClient;
+
+    @Mock
+    private ObjectProvider<RedissonClient> redissonClientProvider;
 
     @Mock
     private RLock rLock;
@@ -198,10 +202,11 @@ class StorageDelegationAndLockTest {
         ReflectionTestUtils.setField(manager, "s3Monitor", s3Monitor);
         ReflectionTestUtils.setField(manager, "storageProperties", properties);
         ReflectionTestUtils.setField(manager, "eventPublisher", eventPublisher);
-        ReflectionTestUtils.setField(manager, "redissonClient", redissonClient);
+        ReflectionTestUtils.setField(manager, "redissonClientProvider", redissonClientProvider);
 
         when(faultDomainManager.isUsingFaultDomains()).thenReturn(true);
         when(faultDomainManager.isStandbyEnabled()).thenReturn(true);
+        when(redissonClientProvider.getIfAvailable()).thenReturn(redissonClient);
         when(redissonClient.getLock("storage:standby:promote:lock")).thenReturn(rLock);
 
         // 1. Lock busy -> skip
@@ -233,7 +238,12 @@ class StorageDelegationAndLockTest {
         manager.checkDomainHealthAndPromote();
         assertThat(Thread.interrupted()).isTrue();
 
-        // 5. Delegated mode -> immediate short-circuit
+        // 5. Redis runtime exception -> falls back to unlocked evaluation
+        doThrow(new IllegalStateException("redis down")).when(rLock).tryLock(0L, TimeUnit.SECONDS);
+        manager.checkDomainHealthAndPromote();
+        verify(faultDomainManager, org.mockito.Mockito.times(3)).getActiveDomains();
+
+        // 6. Delegated mode -> immediate short-circuit
         properties.setMode(StorageProperties.StorageMode.DELEGATED);
         manager.checkDomainHealthAndPromote();
     }
@@ -251,8 +261,9 @@ class StorageDelegationAndLockTest {
         ReflectionTestUtils.setField(listener, "repairService", repairService);
         ReflectionTestUtils.setField(listener, "storageProperties", properties);
         ReflectionTestUtils.setField(listener, "s3Monitor", s3Monitor);
-        ReflectionTestUtils.setField(listener, "redissonClient", redissonClient);
+        ReflectionTestUtils.setField(listener, "redissonClientProvider", redissonClientProvider);
 
+        when(redissonClientProvider.getIfAvailable()).thenReturn(redissonClient);
         when(redissonClient.getLock("storage:domain:recovery:lock")).thenReturn(rLock);
 
         // 1. Lock busy -> skips claiming pending syncs
@@ -268,7 +279,12 @@ class StorageDelegationAndLockTest {
         verify(degradedWriteTracker).claimPendingSyncs();
         verify(rLock).unlock();
 
-        // 3. Delegated mode -> skips event and scheduled check
+        // 3. Redis runtime exception -> falls back to unlocked batch sync
+        when(rLock.tryLock(0L, TimeUnit.SECONDS)).thenThrow(new IllegalStateException("redis down"));
+        listener.checkPendingSyncs();
+        verify(degradedWriteTracker, org.mockito.Mockito.times(2)).claimPendingSyncs();
+
+        // 4. Delegated mode -> skips event and scheduled check
         properties.setMode(StorageProperties.StorageMode.DELEGATED);
         listener.onNodeTopologyChange(new NodeTopologyChangeEvent(
                 this, "node-a", NodeTopologyChangeEvent.TopologyChangeType.NODE_ONLINE, "domain-a"));

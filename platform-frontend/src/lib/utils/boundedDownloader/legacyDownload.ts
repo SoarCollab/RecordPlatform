@@ -17,6 +17,7 @@ import { fetchDownloadUrl } from "./partTransport";
 import {
   LEGACY_MAX_CIPHER_PART_BYTES,
   MAX_NETWORK_CHUNK_BYTES,
+  MAX_PARTS_PER_FILE,
   throwIfDownloadCancelled,
   type LegacyFallbackDownloadOptions,
 } from "./types";
@@ -417,7 +418,7 @@ export async function executeLegacyFallbackDownload(
       options.fileSize < 0 ||
       !Number.isSafeInteger(options.totalChunks) ||
       options.totalChunks < 0 ||
-      options.totalChunks > 10_000 ||
+      options.totalChunks > MAX_PARTS_PER_FILE ||
       options.urls.length !== options.totalChunks
     ) {
       throw new Error("历史下载参数中的文件大小或分片数量无效");

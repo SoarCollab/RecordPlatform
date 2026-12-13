@@ -4229,7 +4229,7 @@ class FileUploadServiceTest {
                     .thenReturn(Optional.of(manifest));
 
             try {
-                Boolean recovered = uploadSessionSupport.recoverLegacySuccessFinalization(
+                boolean recovered = uploadSessionSupport.recoverLegacySuccessFinalization(
                         USER_ID, SUID, state);
 
                 assertTrue(recovered);

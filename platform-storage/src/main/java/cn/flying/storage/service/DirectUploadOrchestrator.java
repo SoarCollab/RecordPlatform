@@ -31,9 +31,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+
+import static cn.flying.storage.service.DirectUploadTransferSupport.normalizeHash;
 
 /**
  * Orchestrates direct-multipart presigned URL issuance, completion promotion, and staging abort cleanup.
@@ -87,13 +88,15 @@ public class DirectUploadOrchestrator {
         List<DirectMultipartUploadPartRequest> orderedParts = request.parts().stream()
                 .sorted(Comparator.comparingInt(DirectMultipartUploadPartRequest::partIndex))
                 .toList();
-        for (DirectMultipartUploadPartRequest part : orderedParts) {
-            try {
-                urls.add(createPresignedPartUrl(request, part, tenantId));
-            } catch (Exception e) {
-                log.error("Failed to create presigned direct-upload part URL: sessionId={}, partIndex={}",
-                        request.sessionId(), part != null ? part.partIndex() : null, e);
-                return Result.error(ResultEnum.FILE_SERVICE_ERROR, null);
+        try (S3ClientManager.TopologyLease topology = clientManager.acquireTopologyLease()) {
+            for (DirectMultipartUploadPartRequest part : orderedParts) {
+                try {
+                    urls.add(createPresignedPartUrl(request, part, tenantId, topology));
+                } catch (Exception e) {
+                    log.error("Failed to create presigned direct-upload part URL: sessionId={}, partIndex={}",
+                            request.sessionId(), part != null ? part.partIndex() : null, e);
+                    return Result.error(ResultEnum.FILE_SERVICE_ERROR, null);
+                }
             }
         }
         return Result.success(new CreateDirectMultipartUploadResponse(request.sessionId(), urls));
@@ -238,55 +241,54 @@ public class DirectUploadOrchestrator {
     private DirectMultipartUploadPartUrl createPresignedPartUrl(
             CreateDirectMultipartUploadRequest request,
             DirectMultipartUploadPartRequest part,
-            Long tenantId
+            Long tenantId,
+            S3ClientManager.TopologyLease topology
     ) {
         String nodeName = selectWritableNode(part.objectName());
-        try (S3ClientManager.TopologyLease topology = clientManager.acquireTopologyLease()) {
-            S3Client client = topology.getClient(nodeName);
-            S3Presigner presigner = topology.getPresigner(nodeName);
-            if (client == null || presigner == null) {
-                throw new IllegalStateException("S3 client or presigner is unavailable for node " + nodeName);
-            }
-
-            bucketSupport.ensureBucketExists(client, nodeName, nodeName, topology.revision());
-
-            String directObjectName = normalizeHash(part.cipherHash());
-            String stagingObjectName = buildDirectUploadStagingObjectName(
-                    tenantId, request.sessionId(), part.partIndex());
-            String finalObjectName = buildDirectUploadFinalObjectName(tenantId, directObjectName);
-            PutObjectRequest putObjectRequest = PutObjectRequest.builder()
-                    .bucket(nodeName)
-                    .key(stagingObjectName)
-                    .contentLength(part.size())
-                    .build();
-            PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder()
-                    .signatureDuration(Duration.ofHours(EXPIRY_HOURS))
-                    .putObjectRequest(putObjectRequest)
-                    .build();
-            PresignedPutObjectRequest presignedRequest = presigner.presignPutObject(presignRequest);
-
-            directUploadStagingTracker.record(new DirectUploadStagingDescriptor(
-                    tenantId,
-                    request.sessionId(),
-                    part.partIndex(),
-                    nodeName,
-                    stagingObjectName
-            ));
-            topology.verifyCurrent();
-
-            long expiresAt = System.currentTimeMillis() / 1000L
-                    + TimeUnit.HOURS.toSeconds(EXPIRY_HOURS);
-            return new DirectMultipartUploadPartUrl(
-                    part.partIndex(),
-                    presignedRequest.url().toString(),
-                    expiresAt,
-                    buildDirectUploadStoragePath(tenantId, directObjectName),
-                    stagingObjectName,
-                    finalObjectName,
-                    nodeName,
-                    part.size()
-            );
+        S3Client client = topology.getClient(nodeName);
+        S3Presigner presigner = topology.getPresigner(nodeName);
+        if (client == null || presigner == null) {
+            throw new IllegalStateException("S3 client or presigner is unavailable for node " + nodeName);
         }
+
+        bucketSupport.ensureBucketExists(client, nodeName, nodeName, topology.revision());
+
+        String directObjectName = DirectUploadTransferSupport.normalizeHash(part.cipherHash());
+        String stagingObjectName = buildDirectUploadStagingObjectName(
+                tenantId, request.sessionId(), part.partIndex());
+        String finalObjectName = buildDirectUploadFinalObjectName(tenantId, directObjectName);
+        PutObjectRequest putObjectRequest = PutObjectRequest.builder()
+                .bucket(nodeName)
+                .key(stagingObjectName)
+                .contentLength(part.size())
+                .build();
+        PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder()
+                .signatureDuration(Duration.ofHours(EXPIRY_HOURS))
+                .putObjectRequest(putObjectRequest)
+                .build();
+        PresignedPutObjectRequest presignedRequest = presigner.presignPutObject(presignRequest);
+
+        directUploadStagingTracker.record(new DirectUploadStagingDescriptor(
+                tenantId,
+                request.sessionId(),
+                part.partIndex(),
+                nodeName,
+                stagingObjectName
+        ));
+        topology.verifyCurrent();
+
+        long expiresAt = System.currentTimeMillis() / 1000L
+                + TimeUnit.HOURS.toSeconds(EXPIRY_HOURS);
+        return new DirectMultipartUploadPartUrl(
+                part.partIndex(),
+                presignedRequest.url().toString(),
+                expiresAt,
+                buildDirectUploadStoragePath(tenantId, directObjectName),
+                stagingObjectName,
+                finalObjectName,
+                nodeName,
+                part.size()
+        );
     }
 
     private List<String> resolveDirectUploadTargetNodes(String cipherHash) {
@@ -577,10 +579,6 @@ public class DirectUploadOrchestrator {
             }
         }
         return true;
-    }
-
-    private String normalizeHash(String value) {
-        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
     }
 
     private record TrustedDirectUploadPart(

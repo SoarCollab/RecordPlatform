@@ -98,7 +98,10 @@ public class FileVersionChainService {
         repo.baseMapper().clearLatestInChain(versionGroupId, parentFile.getTenantId());
 
         Long newId = IdUtils.nextEntityId();
-        String fileParam = JsonConverter.toJson(Map.of("fileSize", Math.max(0L, fileSize), "contentType", contentType));
+        String normalizedContentType = contentType != null ? contentType : "application/octet-stream";
+        String fileParam = JsonConverter.toJson(Map.of(
+                "fileSize", Math.max(0L, fileSize),
+                "contentType", normalizedContentType));
         int parentVersion = parentFile.getVersion() != null ? parentFile.getVersion() : 1;
         File newVersion = new File()
                 .setId(newId)
@@ -233,10 +236,10 @@ public class FileVersionChainService {
         if (!parentFile.getUid().equals(userId)) {
             throw new GeneralException(ResultEnum.PERMISSION_UNAUTHORIZED);
         }
-        if (parentFile.getStatus() != FileUploadStatus.SUCCESS.getCode()) {
+        if (!Objects.equals(parentFile.getStatus(), FileUploadStatus.SUCCESS.getCode())) {
             throw new GeneralException(ResultEnum.VERSION_SOURCE_INVALID);
         }
-        if (parentFile.getIsLatest() != null && parentFile.getIsLatest() != 1) {
+        if (parentFile.getIsLatest() != null && !Objects.equals(parentFile.getIsLatest(), 1)) {
             throw new GeneralException(ResultEnum.VERSION_SOURCE_INVALID, "只能基于最新版本创建新版本");
         }
         return parentFile;

@@ -30,10 +30,14 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Coordinates share creation, share file persistence into recipient accounts,
@@ -74,8 +78,14 @@ public class ShareCommandService {
         LambdaQueryWrapper<File> ownershipWrapper = new LambdaQueryWrapper<File>()
                 .eq(File::getUid, userId)
                 .in(File::getFileHash, distinctHashes);
-        long ownedCount = repo.count(ownershipWrapper);
-        if (ownedCount != distinctHashes.size()) {
+        List<File> ownedFiles = repo.list(ownershipWrapper);
+        Set<String> ownedHashes = ownedFiles == null
+                ? Set.of()
+                : ownedFiles.stream()
+                        .map(File::getFileHash)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
+        if (!ownedHashes.containsAll(distinctHashes)) {
             throw new GeneralException(ResultEnum.PERMISSION_UNAUTHORIZED, "无权分享部分文件");
         }
 
@@ -109,7 +119,6 @@ public class ShareCommandService {
                 .setCreateTime(new Date());
 
         fileShareMapper.insert(fileShare);
-        List<File> ownedFiles = repo.list(ownershipWrapper);
         fileKeyEnvelopeService.saveShareEnvelopes(fileShare, ownedFiles, userId, "SHARE_CREATE");
         log.info("分享已生成: userId={}, shareId={}, shareType={}, fileCount={}",
                 userId, fileShare.getId(), ShareType.fromCode(fileShare.getShareType()).getName(), fileHash.size());
@@ -151,11 +160,6 @@ public class ShareCommandService {
         List<File> fileList = listRequestedShareFiles(fileShare, sharingFileIdList, repo);
         validateRequestedShareFiles(fileShare, authorizedFileHashes, sharingFileIdList, fileList);
 
-        if (CommonUtils.isEmpty(fileList)) {
-            log.warn("未找到指定的分享文件: ids={}", sharingFileIdList);
-            return;
-        }
-
         final Long currentUserId = userId;
         fileList = fileList.stream()
                 .filter(file -> !currentUserId.equals(file.getUid()))
@@ -163,6 +167,29 @@ public class ShareCommandService {
 
         if (CommonUtils.isEmpty(fileList)) {
             throw new GeneralException(ResultEnum.PARAM_ERROR, "不能保存自己的文件");
+        }
+
+        Long defaultTenantId = TenantContext.getTenantIdOrDefault();
+        Map<Long, List<Long>> fileIdsByTenant = new LinkedHashMap<>();
+        for (File file : fileList) {
+            if (file.getId() != null) {
+                Long sourceTenantId = file.getTenantId() != null ? file.getTenantId() : defaultTenantId;
+                fileIdsByTenant.computeIfAbsent(sourceTenantId, ignored -> new ArrayList<>()).add(file.getId());
+            }
+        }
+        Map<String, FileSource> sourceByTenantAndFileId = new HashMap<>();
+        for (Map.Entry<Long, List<Long>> entry : fileIdsByTenant.entrySet()) {
+            Long sourceTenantId = entry.getKey();
+            List<FileSource> fetchedSources = TenantContext.callWithTenantIsolation(
+                    sourceTenantId,
+                    () -> fileSourceMapper.selectByFileIds(entry.getValue(), sourceTenantId));
+            if (fetchedSources != null) {
+                for (FileSource fs : fetchedSources) {
+                    if (fs != null && fs.getFileId() != null) {
+                        sourceByTenantAndFileId.put(sourceTenantId + ":" + fs.getFileId(), fs);
+                    }
+                }
+            }
         }
 
         List<FileSource> fileSources = new ArrayList<>();
@@ -175,10 +202,10 @@ public class ShareCommandService {
             }
 
             int depth = 1;
-            Long sourceTenantId = file.getTenantId() != null ? file.getTenantId() : TenantContext.getTenantIdOrDefault();
-            FileSource sourceFileSource = TenantContext.callWithTenantIsolation(
-                    sourceTenantId,
-                    () -> fileSourceMapper.selectByFileId(sourceFileId, sourceTenantId));
+            Long sourceTenantId = file.getTenantId() != null ? file.getTenantId() : defaultTenantId;
+            FileSource sourceFileSource = sourceFileId != null
+                    ? sourceByTenantAndFileId.get(sourceTenantId + ":" + sourceFileId)
+                    : null;
             if (sourceFileSource != null) {
                 depth = sourceFileSource.getDepth() + 1;
             }

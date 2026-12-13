@@ -44,8 +44,6 @@ public class StandbyPoolManager {
     @Resource
     private ObjectProvider<RedissonClient> redissonClientProvider;
 
-    private RedissonClient redissonClient;
-
     /**
      * 定期检查故障域健康状态
      * 当活跃域节点低于最低要求时，触发备用节点提升
@@ -77,7 +75,14 @@ public class StandbyPoolManager {
         boolean acquired = false;
         try {
             // Omit explicit leaseTime so Redisson watchdog renews the lock while promotion runs
-            acquired = lock.tryLock(0, TimeUnit.SECONDS);
+            try {
+                acquired = lock.tryLock(0, TimeUnit.SECONDS);
+            } catch (RuntimeException lockError) {
+                log.warn("Standby promotion lock acquisition failed, evaluating without cluster lock: {}",
+                        lockError.getMessage());
+                evaluateDomainsAndPromote();
+                return;
+            }
             if (!acquired) {
                 log.debug("Standby promotion lock is held by another instance; skipping check");
                 return;
@@ -115,11 +120,8 @@ public class StandbyPoolManager {
         }
     }
 
-    /** Resolves an injected RedissonClient or test override when cluster coordination is active. */
+    /** Resolves an available RedissonClient when cluster coordination is active. */
     private RedissonClient resolveRedissonClient() {
-        if (redissonClient != null) {
-            return redissonClient;
-        }
         return redissonClientProvider != null ? redissonClientProvider.getIfAvailable() : null;
     }
 

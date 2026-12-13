@@ -1,9 +1,10 @@
 /**
  * Type definitions, chunking configuration, and shared constants for the upload store.
  */
-import type {
-  DirectUploadCompletePartRequest,
-  DirectUploadPartUrlVO,
+import {
+  ResultCode,
+  type DirectUploadCompletePartRequest,
+  type DirectUploadPartUrlVO,
 } from "$api/types";
 
 export type UploadStatus =
@@ -55,7 +56,6 @@ export interface UploadStoreContext {
 }
 
 export const CHUNK_CONFIG = {
-  MAX_SIZE: 80 * 1024 * 1024,
   RULES: [
     { maxFileSize: 10 * 1024 * 1024, chunkSize: 2 * 1024 * 1024 },
     { maxFileSize: 100 * 1024 * 1024, chunkSize: 5 * 1024 * 1024 },
@@ -68,13 +68,16 @@ export const CHUNK_CONFIG = {
   ],
 } as const;
 
+export const DEFAULT_CHUNK_SIZE = CHUNK_CONFIG.RULES[1].chunkSize;
 export const MAX_CONCURRENT_UPLOADS = 3;
 export const MAX_CONCURRENT_CHUNKS = 3;
+export const MAX_CONCURRENT_HASH_WORKERS = 2;
 export const DIRECT_UPLOAD_CHECKSUM_ALGORITHM = "SHA-256";
 export const DIRECT_UPLOAD_HASH_PREFIX = "sha256:";
 export const DIRECT_URL_EXPIRY_BUFFER_MS = 60 * 1000;
-export const UPLOAD_SESSION_NOT_FOUND_CODE = 40006;
-export const RESULT_DATA_NONE_CODE = 50001;
+export const UPLOAD_SESSION_NOT_FOUND_CODE =
+  ResultCode.UPLOAD_SESSION_NOT_FOUND;
+export const RESULT_DATA_NONE_CODE = ResultCode.RESULT_DATA_NONE;
 export const UPLOAD_SESSION_EXPIRED_MESSAGE =
   "上传会话不存在或已过期，请重新上传";
 export const VISIBLE_POLL_INTERVAL_MS = 1500;

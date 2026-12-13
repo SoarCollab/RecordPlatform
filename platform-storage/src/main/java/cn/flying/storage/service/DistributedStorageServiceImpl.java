@@ -68,16 +68,7 @@ public class DistributedStorageServiceImpl implements DistributedStorageService 
     private FaultDomainManager faultDomainManager;
 
     @Resource
-    private RebalanceService rebalanceService;
-
-    @Resource
     private DegradedWriteTracker degradedWriteTracker;
-
-    @Resource
-    private DirectUploadPromotionService directUploadPromotionService;
-
-    @Resource
-    private DirectUploadStagingTracker directUploadStagingTracker;
 
     @Resource
     private StorageReadRouter storageReadRouter;
@@ -181,9 +172,9 @@ public class DistributedStorageServiceImpl implements DistributedStorageService 
             }
 
             String logicalPath = TenantContextUtil.buildChunkPath(fileHash);
-            log.info("Stored chunk '{}' to {} node(s) (quorum={}/{}, path={})",
-                    fileHash, quorumResult.getSuccessCount(), quorumSize,
-                    targetNodes.size(), logicalPath);
+            log.info("Stored chunk '{}' to {} of {} target node(s) (quorum={}, path={})",
+                    fileHash, quorumResult.getSuccessCount(), targetNodes.size(),
+                    quorumSize, logicalPath);
 
             if (!delegatedMode) {
                 boolean trackForSync = degradedWriteConfig != null && degradedWriteConfig.isTrackForSync();

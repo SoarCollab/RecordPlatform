@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -28,6 +29,26 @@ public interface FileSourceMapper extends BaseMapper<FileSource> {
     @Select("SELECT id, tenant_id, file_id, origin_file_id, source_file_id, source_user_id, share_code, depth, create_time " +
             "FROM file_source WHERE file_id = #{fileId} AND tenant_id = #{tenantId}")
     FileSource selectByFileId(@Param("fileId") Long fileId, @Param("tenantId") Long tenantId);
+
+    /**
+     * Batch-loads provenance records for multiple source file IDs within a single tenant.
+     *
+     * @param fileIds  source file IDs
+     * @param tenantId tenant ID
+     * @return matching provenance records
+     */
+    @Select("""
+        <script>
+        SELECT id, tenant_id, file_id, origin_file_id, source_file_id, source_user_id, share_code, depth, create_time
+        FROM file_source
+        WHERE tenant_id = #{tenantId}
+          AND file_id IN
+          <foreach item="id" collection="fileIds" open="(" separator="," close=")">
+            #{id}
+          </foreach>
+        </script>
+        """)
+    List<FileSource> selectByFileIds(@Param("fileIds") Collection<Long> fileIds, @Param("tenantId") Long tenantId);
 
     /**
      * 获取来源文件的来源记录（用于计算链路深度）

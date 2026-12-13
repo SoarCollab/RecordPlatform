@@ -170,6 +170,17 @@ class LegacyPathSunsetSwitchTest {
 
         assertThat(uploadService.isLegacyProxyEnabled()).isFalse();
         assertThat(proofService.isLegacyBundleV11Enabled()).isFalse();
+
+        // Explicit test override takes precedence and clearing it restores live Environment resolution.
+        uploadService.setLegacyProxyEnabled(true);
+        proofService.setLegacyBundleV11Enabled(true);
+        assertThat(uploadService.isLegacyProxyEnabled()).isTrue();
+        assertThat(proofService.isLegacyBundleV11Enabled()).isTrue();
+
+        uploadService.clearLegacyProxyOverride();
+        proofService.clearLegacyBundleV11Override();
+        assertThat(uploadService.isLegacyProxyEnabled()).isFalse();
+        assertThat(proofService.isLegacyBundleV11Enabled()).isFalse();
     }
 
     @Test

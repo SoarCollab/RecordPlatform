@@ -383,7 +383,7 @@ class VerifierCollaboratorsCoverageTest {
         for (SignedProofBundleModel.ChunkManifestEvidence mutated : badManifests) {
             ParsedProofEvidence pe = new ParsedProofEvidence(
                     base.manifest(), mutated, base.merkleProof(), base.chainReceipt(), base.policy(),
-                    base.archiveFileHashBytes());
+                    base.fileHashBytes());
             VerificationAccumulator acc = new VerificationAccumulator();
             verifier.verify(realFile, pe, VerificationLimits.defaults(), acc, new VerificationSummaryBuilder());
             assertThat(acc.checks()).anyMatch(c -> c.code() == VerificationCode.CHUNK_MANIFEST_INVALID);
@@ -401,7 +401,7 @@ class VerifierCollaboratorsCoverageTest {
         // 1. Null chainReceipt fails both receipt and registry checks
         ParsedProofEvidence noReceipt = new ParsedProofEvidence(
                 base.manifest(), base.chunkManifest(), base.merkleProof(), null, base.policy(),
-                base.archiveFileHashBytes());
+                base.fileHashBytes());
         VerificationAccumulator noReceiptChecks = new VerificationAccumulator();
         verifier.verifyLocal(noReceipt, VerificationLimits.defaults(), noReceiptChecks,
                 new VerificationSummaryBuilder(), now);
@@ -431,7 +431,7 @@ class VerifierCollaboratorsCoverageTest {
                 new SignedProofBundleModel.BlockchainReceiptEvidence(
                         SignedProofBundleContract.CHAIN_SCHEMA, "chain-1", "invalid-tx",
                         null, "bad-root", "UNKNOWN_SOURCE", besuWithGroup),
-                base.policy(), base.archiveFileHashBytes());
+                base.policy(), base.fileHashBytes());
         VerificationAccumulator badLocalChecks = new VerificationAccumulator();
         verifier.verifyLocal(badLocal, VerificationLimits.defaults(), badLocalChecks,
                 new VerificationSummaryBuilder(), now);
@@ -476,7 +476,7 @@ class VerifierCollaboratorsCoverageTest {
                         SignedProofBundleContract.CHAIN_SCHEMA, "chain-1", null,
                         VerifierTestFixture.TRANSACTION_HASH, base.chainReceipt().batchChainRoot(),
                         "CHAIN_WRITE", null),
-                base.policy(), base.archiveFileHashBytes());
+                base.policy(), base.fileHashBytes());
         VerificationContext throwingCtx = new VerificationContext(
                 VerificationLimits.defaults(),
                 null,
@@ -552,7 +552,7 @@ class VerifierCollaboratorsCoverageTest {
         VerificationAccumulator trailChecks = new VerificationAccumulator();
         verifier.verify(realFile, new ParsedProofEvidence(
                 base.manifest(), shortChunkManifest, base.merkleProof(), base.chainReceipt(),
-                base.policy(), base.archiveFileHashBytes()),
+                base.policy(), base.fileHashBytes()),
                 VerificationLimits.defaults(), trailChecks, new VerificationSummaryBuilder());
         assertThat(trailChecks.checks()).anyMatch(c -> c.code() == VerificationCode.CHUNK_MANIFEST_INVALID);
     }
@@ -574,7 +574,7 @@ class VerifierCollaboratorsCoverageTest {
         entries.put(SignedProofBundleContract.MERKLE_PROOF_ENTRY, canonicalJson.canonicalBytes(base.merkleProof()));
         entries.put(SignedProofBundleContract.BLOCKCHAIN_RECEIPT_ENTRY, canonicalJson.canonicalBytes(base.chainReceipt()));
         entries.put(SignedProofBundleContract.VERIFICATION_POLICY_ENTRY, canonicalJson.canonicalBytes(base.policy()));
-        entries.put(SignedProofBundleContract.FILE_HASH_ENTRY, base.archiveFileHashBytes());
+        entries.put(SignedProofBundleContract.FILE_HASH_ENTRY, base.fileHashBytes());
         entries.put(SignedProofBundleContract.README_ENTRY, "README".getBytes(StandardCharsets.UTF_8));
         entries.put(SignedProofBundleContract.SIGNATURE_ENTRY, "sig".getBytes(StandardCharsets.UTF_8));
         ParsedProofArchive nonCanonicalArchive = new ParsedProofArchive(entries);
@@ -608,7 +608,7 @@ class VerifierCollaboratorsCoverageTest {
                     new SignedProofBundleModel.BlockchainReceiptEvidence(
                             SignedProofBundleContract.CHAIN_SCHEMA, "chain-1", null, null,
                             base.chainReceipt().batchChainRoot(), "CHAIN_WRITE", validRegistry()),
-                    base.policy(), base.archiveFileHashBytes()),
+                    base.policy(), base.fileHashBytes()),
                     VerificationLimits.defaults(), acc, new VerificationSummaryBuilder(), now);
             assertThat(acc.checks()).anyMatch(c -> c.code() == VerificationCode.MERKLE_PROOF_INVALID);
         }
@@ -660,13 +660,30 @@ class VerifierCollaboratorsCoverageTest {
                 liveCtx, noReceiptLiveChecks, new VerificationSummaryBuilder(), now);
         assertThat(noReceiptLiveChecks.checks()).anyMatch(c -> c.code() == VerificationCode.LIVE_CHAIN_UNKNOWN);
 
-        // Missing manifest in Ed25519JwsSignatureVerifier and OriginalFileContentVerifier
+        // Missing manifest/evidence in Ed25519JwsSignatureVerifier, MerkleAndChainTrustVerifier, and OriginalFileContentVerifier
         assertThat(new Ed25519JwsSignatureVerifier(canonicalJson).verify(
                 missingAll, nonCanonicalArchive, VerificationContext.offline(),
                 new VerificationAccumulator(), new VerificationSummaryBuilder())).isFalse();
+        VerificationAccumulator nullEvidenceContentChecks = new VerificationAccumulator();
+        new OriginalFileContentVerifier().verify(tempDir.resolve("missing.txt"), null,
+                VerificationLimits.defaults(), nullEvidenceContentChecks, new VerificationSummaryBuilder());
+        assertThat(nullEvidenceContentChecks.checks()).anyMatch(c -> c.code() == VerificationCode.CHUNK_MANIFEST_INVALID);
+
         VerificationAccumulator nullManifestContentChecks = new VerificationAccumulator();
         new OriginalFileContentVerifier().verify(tempDir.resolve("missing.txt"), missingAll,
                 VerificationLimits.defaults(), nullManifestContentChecks, new VerificationSummaryBuilder());
         assertThat(nullManifestContentChecks.checks()).anyMatch(c -> c.code() == VerificationCode.CHUNK_MANIFEST_INVALID);
+
+        VerificationAccumulator nullOnlineChecks = new VerificationAccumulator();
+        merkleVerifier.verifyOnlineStatusAndChain(null, liveCtx, nullOnlineChecks,
+                new VerificationSummaryBuilder(), now);
+        assertThat(nullOnlineChecks.checks()).anyMatch(c -> c.code() == VerificationCode.STATUS_UNAVAILABLE);
+        assertThat(nullOnlineChecks.checks()).anyMatch(c -> c.code() == VerificationCode.LIVE_CHAIN_UNKNOWN);
+
+        VerificationAccumulator nullManifestOnlineChecks = new VerificationAccumulator();
+        merkleVerifier.verifyOnlineStatusAndChain(missingAll, liveCtx, nullManifestOnlineChecks,
+                new VerificationSummaryBuilder(), now);
+        assertThat(nullManifestOnlineChecks.checks()).anyMatch(c -> c.code() == VerificationCode.STATUS_UNAVAILABLE);
+        assertThat(nullManifestOnlineChecks.checks()).anyMatch(c -> c.code() == VerificationCode.LIVE_CHAIN_UNKNOWN);
     }
 }

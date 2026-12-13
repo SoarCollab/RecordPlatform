@@ -80,6 +80,7 @@ public class StorageReadRouter {
                 fileOpt.ifPresent(result::add);
                 if (fileOpt.isEmpty()) {
                     log.warn("Object not found for path={}, hash={}", filePath, fileHash);
+                    errors.add(filePath + ": object not found or exceeds in-memory limit");
                 }
             } catch (RuntimeException e) {
                 log.error("Failed to retrieve object path={}, hash={}: {}", filePath, fileHash, e.getMessage());

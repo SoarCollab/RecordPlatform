@@ -157,8 +157,9 @@ jobs:
 
           suite = ET.parse(report).getroot()
           tests = int(suite.attrib.get("tests", "0"))
-          if tests != 6:
-              sys.exit(f"BackendArchitectureTest tests={tests}; expected 6")
+          # Keep in sync with tools/ci/tests/test_required_ci_workflow.py when adding/removing rules
+          if tests < 6:
+              sys.exit(f"BackendArchitectureTest tests={tests}; expected at least 6")
           for name in ("skipped", "failures", "errors"):
               actual = int(suite.attrib.get(name, "-1"))
               if actual != 0:
@@ -772,8 +773,9 @@ jobs:
 
           suite = ET.parse(report).getroot()
           tests = int(suite.attrib.get("tests", "0"))
-          if tests != 3:
-              sys.exit(f"StorageArchitectureTest tests={tests}; expected 3")
+          # Keep in sync with tools/ci/tests/test_required_ci_workflow.py when adding/removing rules
+          if tests < 3:
+              sys.exit(f"StorageArchitectureTest tests={tests}; expected at least 3")
           for name in ("skipped", "failures", "errors"):
               actual = int(suite.attrib.get(name, "-1"))
               if actual != 0:
