@@ -43,12 +43,16 @@ import cn.flying.service.manifest.FramedManifestFinalizationService;
 import cn.flying.service.encryption.FramedAeadCrypto;
 import cn.flying.service.manifest.ChunkManifestEncryption;
 import cn.flying.service.remote.FileRemoteClient;
+import cn.flying.service.upload.DirectUploadFinalizationService;
+import cn.flying.service.upload.DirectUploadSessionService;
+import cn.flying.service.upload.LegacyChunkUploadService;
+import cn.flying.service.upload.UploadCleanupRecoveryService;
+import cn.flying.service.upload.UploadSessionSupport;
 import cn.flying.test.builders.FileUploadStateTestBuilder;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -142,7 +146,11 @@ class FileUploadServiceTest {
     @Mock
     private FramedManifestFinalizationService framedManifestFinalizationService;
 
-    @InjectMocks
+    private UploadSessionSupport uploadSessionSupport;
+    private DirectUploadSessionService directUploadSessionService;
+    private DirectUploadFinalizationService directUploadFinalizationService;
+    private UploadCleanupRecoveryService uploadCleanupRecoveryService;
+    private LegacyChunkUploadService legacyChunkUploadService;
     private FileUploadServiceImpl fileUploadService;
 
     private static MockedStatic<UidEncoder> uidEncoderMock;
@@ -180,10 +188,29 @@ class FileUploadServiceTest {
         FileUploadStateTestBuilder.resetClientIdCounter();
         idUtilsMock.when(IdUtils::nextEntityId).thenReturn(7001L);
         lenient().when(encryptionProperties.getWriterFormat()).thenReturn("v1");
-        // Skip @PostConstruct initialization
-        ReflectionTestUtils.setField(fileUploadService, "eventPublisher", eventPublisher);
+        uploadSessionSupport = new UploadSessionSupport(
+                redisStateManager, fileService, quotaService, redissonClient,
+                fileRemoteClient, framedManifestFinalizationService);
+        directUploadFinalizationService = new DirectUploadFinalizationService(
+                redisStateManager, fileService, quotaService, fileRemoteClient,
+                chunkManifestService, uploadSessionSupport);
+        uploadCleanupRecoveryService = new UploadCleanupRecoveryService(
+                redisStateManager, fileService, uploadSessionSupport, directUploadFinalizationService);
+        directUploadSessionService = new DirectUploadSessionService(
+                redisStateManager, fileRemoteClient, uploadSessionSupport, uploadCleanupRecoveryService);
+        legacyChunkUploadService = new LegacyChunkUploadService(
+                redisStateManager, encryptionStrategyFactory, framedAeadWriter,
+                uploadSessionSupport, directUploadFinalizationService, uploadCleanupRecoveryService);
         // 让异步分片处理在测试中同步执行，避免线程池/时序不稳定
-        ReflectionTestUtils.setField(fileUploadService, "fileProcessingExecutor", (java.util.concurrent.Executor) Runnable::run);
+        fileUploadService = new FileUploadServiceImpl(
+                (java.util.concurrent.Executor) Runnable::run,
+                eventPublisher,
+                encryptionProperties,
+                uploadSessionSupport,
+                directUploadSessionService,
+                directUploadFinalizationService,
+                uploadCleanupRecoveryService,
+                legacyChunkUploadService);
         when(redissonClient.getLock(startsWith("distributed:lock:upload:finalize:session:")))
                 .thenReturn(finalizationLock);
         when(finalizationLock.tryLock()).thenReturn(true);
@@ -293,32 +320,28 @@ class FileUploadServiceTest {
                     USER_ID, "hash.txt", 6L, "text/plain", clientId, 3, 2);
             String expected = "sha256:bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721";
 
-            String actual = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "resolveOriginalContentHash", suid, state);
+            String actual = legacyChunkUploadService.resolveOriginalContentHash(suid, state);
             assertEquals(expected, actual);
 
             state.setContentHash("  " + expected.toUpperCase() + "  ");
-            String cached = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "resolveOriginalContentHash", suid, state);
+            String cached = legacyChunkUploadService.resolveOriginalContentHash(suid, state);
             assertEquals(expected, cached);
 
             FileUploadState wrongSize = new FileUploadState(
                     USER_ID, "hash.txt", 7L, "text/plain", clientId, 3, 2);
             GeneralException sizeError = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileUploadService, "resolveOriginalContentHash", suid, wrongSize));
+                    () -> legacyChunkUploadService.resolveOriginalContentHash(suid, wrongSize));
             assertEquals(ResultEnum.FILE_UPLOAD_ERROR, sizeError.getResultEnum());
 
             FileUploadState missingChunk = new FileUploadState(
                     USER_ID, "hash.txt", 1L, "text/plain", "missing-" + UUID.randomUUID(), 1, 1);
             GeneralException missingError = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileUploadService, "resolveOriginalContentHash", suid, missingChunk));
+                    () -> legacyChunkUploadService.resolveOriginalContentHash(suid, missingChunk));
             assertEquals(ResultEnum.FILE_UPLOAD_ERROR, missingError.getResultEnum());
         } finally {
-            ReflectionTestUtils.invokeMethod(fileUploadService, "cleanupDirectory", sessionDirectory);
+            uploadSessionSupport.cleanupDirectory(sessionDirectory);
         }
     }
 
@@ -1011,10 +1034,10 @@ class FileUploadServiceTest {
                     eq(USER_ID), isNull(), anyLong(), eq("same-name.pdf"), eq(1024L)))
                     .thenAnswer(invocation -> preparedDirectFile(invocation.getArgument(2), "same-name.pdf"));
 
-            FileUploadState firstPrepared = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "reserveQuotaAndPrepareStoreFile", USER_ID, firstState);
-            FileUploadState secondPrepared = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "reserveQuotaAndPrepareStoreFile", USER_ID, secondState);
+            FileUploadState firstPrepared = directUploadFinalizationService.reserveQuotaAndPrepareStoreFile(
+                    USER_ID, firstState);
+            FileUploadState secondPrepared = directUploadFinalizationService.reserveQuotaAndPrepareStoreFile(
+                    USER_ID, secondState);
 
             assertNotNull(firstPrepared);
             assertNotNull(secondPrepared);
@@ -1362,10 +1385,9 @@ class FileUploadServiceTest {
             doThrow(new IllegalStateException("quota unlock unavailable"))
                     .when(quotaRelease).unlock();
 
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "releasePreparedFileFinalizationLock", preparedRelease, 7001L));
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "releaseQuotaCompletionLock", quotaRelease, 77L));
+            assertDoesNotThrow(() -> uploadSessionSupport.releasePreparedFileFinalizationLock(
+                    preparedRelease, 7001L));
+            assertDoesNotThrow(() -> uploadSessionSupport.releaseQuotaCompletionLock(quotaRelease, 77L));
             GeneralException exception = assertThrows(GeneralException.class, () ->
                     fileUploadService.completeDirectUpload(USER_ID, CLIENT_ID, null));
 
@@ -1557,10 +1579,8 @@ class FileUploadServiceTest {
          */
         @Test
         void shouldAcceptAtMost255EtagCharacters() {
-            Boolean maxAccepted = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "isSafeDirectUploadEtag", "x".repeat(255));
-            Boolean overflowRejected = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "isSafeDirectUploadEtag", "x".repeat(256));
+            Boolean maxAccepted = uploadSessionSupport.isSafeDirectUploadEtag("x".repeat(255));
+            Boolean overflowRejected = uploadSessionSupport.isSafeDirectUploadEtag("x".repeat(256));
 
             assertEquals(Boolean.TRUE, maxAccepted);
             assertEquals(Boolean.FALSE, overflowRejected);
@@ -2380,26 +2400,21 @@ class FileUploadServiceTest {
 
             RLock failingRelease = mock(RLock.class);
             doThrow(new IllegalStateException("unlock unavailable")).when(failingRelease).unlock();
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "releaseUploadFinalizationLock", failingRelease, CLIENT_ID));
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "releaseUploadFinalizationLock", null, CLIENT_ID));
+            assertDoesNotThrow(() -> uploadSessionSupport.releaseUploadFinalizationLock(
+                    failingRelease, CLIENT_ID));
+            assertDoesNotThrow(() -> uploadSessionSupport.releaseUploadFinalizationLock(null, CLIENT_ID));
             verify(failingRelease, times(1)).unlock();
             verify(failingRelease, never()).isHeldByCurrentThread();
         }
 
         /**
-         * 反射调用 reserveQuotaAndPrepareStoreFile，便于单测覆盖幂等分支。
+         * 调用 reserveQuotaAndPrepareStoreFile，便于单测覆盖幂等分支。
          *
          * @param userId 用户ID
          * @param state 上传会话状态
          */
-        private void invokeReserveQuotaAndPrepareStoreFile(Long userId, FileUploadState state) throws Exception {
-            Method method = FileUploadServiceImpl.class.getDeclaredMethod(
-                    "reserveQuotaAndPrepareStoreFile", Long.class, FileUploadState.class
-            );
-            method.setAccessible(true);
-            method.invoke(fileUploadService, userId, state);
+        private void invokeReserveQuotaAndPrepareStoreFile(Long userId, FileUploadState state) {
+            directUploadFinalizationService.reserveQuotaAndPrepareStoreFile(userId, state);
         }
 
         /**
@@ -2453,8 +2468,7 @@ class FileUploadServiceTest {
 
             RetryableException exception = assertThrows(
                     RetryableException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileUploadService, "recheckQuotaBeforeFinalProcessing", USER_ID, state));
+                    () -> uploadSessionSupport.recheckQuotaBeforeFinalProcessing(USER_ID, state));
 
             assertEquals(ResultEnum.SERVICE_UNAVAILABLE, exception.getResultEnum());
             verify(quotaLock).tryLock(5L, TimeUnit.SECONDS);
@@ -2479,8 +2493,7 @@ class FileUploadServiceTest {
             try {
                 RetryableException exception = assertThrows(
                         RetryableException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService, "reserveQuotaAndPrepareStoreFile", USER_ID, state));
+                        () -> directUploadFinalizationService.reserveQuotaAndPrepareStoreFile(USER_ID, state));
 
                 assertEquals(ResultEnum.SERVICE_UNAVAILABLE, exception.getResultEnum());
                 assertTrue(Thread.currentThread().isInterrupted());
@@ -2685,14 +2698,14 @@ class FileUploadServiceTest {
                 return null;
             }).when(redisStateManager).markCompleted(CLIENT_ID, SUID, 300);
 
-            ReflectionTestUtils.invokeMethod(
-                    fileUploadService,
-                    "publishFileStorageEventAndMarkCompleted",
+            legacyChunkUploadService.publishFileStorageEventAndMarkCompleted(
                     USER_ID,
                     SUID,
                     state,
                     List.of(new java.io.File("processed-part-0")),
-                    List.of("hash-0"));
+                    List.of("hash-0"),
+                    eventPublisher,
+                    fileUploadService);
 
             InOrder completionOrder = inOrder(eventPublisher, redisStateManager);
             completionOrder.verify(eventPublisher).publishEvent(any(FileStorageEvent.class));
@@ -2713,14 +2726,14 @@ class FileUploadServiceTest {
 
             GeneralException actual = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileUploadService,
-                            "publishFileStorageEventAndMarkCompleted",
+                    () -> legacyChunkUploadService.publishFileStorageEventAndMarkCompleted(
                             USER_ID,
                             SUID,
                             state,
                             List.of(new java.io.File("processed-part-0")),
-                            List.of("hash-0")));
+                            List.of("hash-0"),
+                            eventPublisher,
+                            fileUploadService));
 
             assertSame(storageFailure, actual);
             verify(redisStateManager, never()).markCompleted(anyString(), anyString(), anyLong());
@@ -2766,8 +2779,7 @@ class FileUploadServiceTest {
             Path processedChunk = processedDirectory.resolve("encrypted_chunk_0");
             Files.createDirectories(rawDirectory);
             Files.write(rawChunk, rawBytes);
-            String plainHash = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "calculateChunkHashBase64", rawChunk);
+            String plainHash = uploadSessionSupport.calculateChunkHashBase64(rawChunk);
             state.getUploadedChunks().add(0);
             state.getChunkHashes().put("chunk_0", plainHash);
             when(redisStateManager.getState(clientId)).thenReturn(state);
@@ -2819,15 +2831,12 @@ class FileUploadServiceTest {
             TenantContext.setTenantId(77L);
             when(redisStateManager.getState(clientId)).thenReturn(latest);
 
-            FileUploadState refreshed = ReflectionTestUtils.invokeMethod(
-                    fileUploadService,
-                    "requireLatestCompletionState",
+            FileUploadState refreshed = directUploadFinalizationService.requireLatestCompletionState(
                     USER_ID,
                     clientId,
                     initial,
                     1);
-            String fileParam = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "generateFileParam", refreshed);
+            String fileParam = uploadSessionSupport.generateFileParam(refreshed);
 
             assertSame(latest, refreshed);
             assertNotNull(fileParam);
@@ -2851,25 +2860,19 @@ class FileUploadServiceTest {
             when(redisStateManager.getState(clientId)).thenReturn(null, otherOwner, changedPlan);
 
             GeneralException missing = assertThrows(GeneralException.class, () ->
-                    ReflectionTestUtils.invokeMethod(
-                            fileUploadService,
-                            "requireLatestCompletionState",
+                    directUploadFinalizationService.requireLatestCompletionState(
                             USER_ID,
                             clientId,
                             initial,
                             1));
             GeneralException unauthorized = assertThrows(GeneralException.class, () ->
-                    ReflectionTestUtils.invokeMethod(
-                            fileUploadService,
-                            "requireLatestCompletionState",
+                    directUploadFinalizationService.requireLatestCompletionState(
                             USER_ID,
                             clientId,
                             initial,
                             1));
             GeneralException drifted = assertThrows(GeneralException.class, () ->
-                    ReflectionTestUtils.invokeMethod(
-                            fileUploadService,
-                            "requireLatestCompletionState",
+                    directUploadFinalizationService.requireLatestCompletionState(
                             USER_ID,
                             clientId,
                             initial,
@@ -3019,13 +3022,8 @@ class FileUploadServiceTest {
             byte[] nextKey = new byte[32];
             Arrays.fill(nextKey, (byte) 7);
 
-            Method appendMethod = FileUploadServiceImpl.class.getDeclaredMethod(
-                    "appendKeyToFile", Path.class, byte[].class, String.class, int.class
-            );
-            appendMethod.setAccessible(true);
-
-            appendMethod.invoke(fileUploadService, tempChunk, nextKey, "hash-value", 0);
-            appendMethod.invoke(fileUploadService, tempChunk, nextKey, "hash-value", 0);
+            legacyChunkUploadService.appendKeyToFile(tempChunk, nextKey, "hash-value", 0);
+            legacyChunkUploadService.appendKeyToFile(tempChunk, nextKey, "hash-value", 0);
 
             String content = Files.readString(tempChunk, StandardCharsets.UTF_8);
             String separatorRegex = "\\Q\n--NEXT_KEY--\n\\E";
@@ -3044,16 +3042,12 @@ class FileUploadServiceTest {
                     "cipher-data\n--HASH--\nhash-value\n--NEXT_KEY--\nAQI",
                     StandardCharsets.UTF_8);
             byte[] before = Files.readAllBytes(tempChunk);
-            Method appendMethod = FileUploadServiceImpl.class.getDeclaredMethod(
-                    "appendKeyToFile", Path.class, byte[].class, String.class, int.class);
-            appendMethod.setAccessible(true);
 
-            InvocationTargetException error = assertThrows(
-                    InvocationTargetException.class,
-                    () -> appendMethod.invoke(
-                            fileUploadService, tempChunk, new byte[32], "hash-value", 0));
+            assertThrows(
+                    IOException.class,
+                    () -> legacyChunkUploadService.appendKeyToFile(
+                            tempChunk, new byte[32], "hash-value", 0));
 
-            assertInstanceOf(IOException.class, error.getCause());
             assertArrayEquals(before, Files.readAllBytes(tempChunk));
         }
 
@@ -3068,18 +3062,14 @@ class FileUploadServiceTest {
             Arrays.fill(firstKey, (byte) 1);
             byte[] differentKey = new byte[32];
             Arrays.fill(differentKey, (byte) 2);
-            Method appendMethod = FileUploadServiceImpl.class.getDeclaredMethod(
-                    "appendKeyToFile", Path.class, byte[].class, String.class, int.class);
-            appendMethod.setAccessible(true);
-            appendMethod.invoke(fileUploadService, tempChunk, firstKey, "hash-value", 0);
+            legacyChunkUploadService.appendKeyToFile(tempChunk, firstKey, "hash-value", 0);
             byte[] committed = Files.readAllBytes(tempChunk);
 
-            InvocationTargetException error = assertThrows(
-                    InvocationTargetException.class,
-                    () -> appendMethod.invoke(
-                            fileUploadService, tempChunk, differentKey, "hash-value", 0));
+            assertThrows(
+                    IOException.class,
+                    () -> legacyChunkUploadService.appendKeyToFile(
+                            tempChunk, differentKey, "hash-value", 0));
 
-            assertInstanceOf(IOException.class, error.getCause());
             assertArrayEquals(committed, Files.readAllBytes(tempChunk));
         }
     }
@@ -3548,17 +3538,11 @@ class FileUploadServiceTest {
 
         @Test
         @DisplayName("should reject path traversal in getProcessedSessionDir")
-        void shouldRejectPathTraversalInProcessedSessionDir() throws Exception {
-            Method method = FileUploadServiceImpl.class.getDeclaredMethod(
-                    "getProcessedSessionDir", String.class, String.class);
-            method.setAccessible(true);
+        void shouldRejectPathTraversalInProcessedSessionDir() {
+            GeneralException thrown = assertThrows(GeneralException.class, () ->
+                    uploadSessionSupport.getProcessedSessionDir(SUID, "../../malicious"));
 
-            InvocationTargetException thrown = assertThrows(InvocationTargetException.class, () ->
-                    method.invoke(fileUploadService, SUID, "../../malicious"));
-
-            assertInstanceOf(GeneralException.class, thrown.getCause());
-            assertEquals(ResultEnum.PARAM_IS_INVALID,
-                    ((GeneralException) thrown.getCause()).getResultEnum());
+            assertEquals(ResultEnum.PARAM_IS_INVALID, thrown.getResultEnum());
         }
     }
 
@@ -3583,7 +3567,7 @@ class FileUploadServiceTest {
 
             FileUploadState state = new FileUploadState(
                     USER_ID, "framed.bin", 1024L, "application/octet-stream", "framed-init", 1024, 1);
-            ReflectionTestUtils.invokeMethod(fileUploadService, "initializeEncryptionState", state);
+            legacyChunkUploadService.initializeEncryptionState(state, encryptionProperties);
 
             assertEquals(2, state.getEncryptionRecoveryVersion());
             assertEquals(FramedAeadCrypto.FORMAT_VERSION, state.getEncryptionFormatVersion());
@@ -3606,7 +3590,7 @@ class FileUploadServiceTest {
         void shouldInitializeLegacyEncryptionCheckpointForAliasesAndMissingConfig() {
             FileUploadState state = framedState("legacy-init", 1);
             when(encryptionProperties.getWriterFormat()).thenReturn(" legacy ");
-            ReflectionTestUtils.invokeMethod(fileUploadService, "initializeEncryptionState", state);
+            legacyChunkUploadService.initializeEncryptionState(state, encryptionProperties);
 
             assertEquals(1, state.getEncryptionRecoveryVersion());
             assertEquals(ChunkManifestEncryption.FORMAT_LEGACY_V1, state.getEncryptionFormatVersion());
@@ -3619,10 +3603,9 @@ class FileUploadServiceTest {
             assertNull(state.getAadSchema());
             assertNull(state.getTagSize());
 
-            ReflectionTestUtils.setField(fileUploadService, "encryptionProperties", null);
             FileUploadState fallback = new FileUploadState(
                     USER_ID, "legacy-fallback.bin", 1L, "text/plain", "legacy-fallback", 1, 1);
-            ReflectionTestUtils.invokeMethod(fileUploadService, "initializeEncryptionState", fallback);
+            legacyChunkUploadService.initializeEncryptionState(fallback, null);
             assertEquals(ChunkManifestEncryption.FORMAT_LEGACY_V1, fallback.getEncryptionFormatVersion());
             assertNull(fallback.getFileDataKey());
         }
@@ -3634,8 +3617,7 @@ class FileUploadServiceTest {
         void shouldRejectInvalidEncryptionInitializationInputs() {
             GeneralException nullState = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileUploadService, "initializeEncryptionState", (FileUploadState) null));
+                    () -> legacyChunkUploadService.initializeEncryptionState(null, encryptionProperties));
             assertEquals(ResultEnum.FILE_UPLOAD_ERROR, nullState.getResultEnum());
 
             when(encryptionProperties.getWriterFormat()).thenReturn("v2");
@@ -3643,23 +3625,23 @@ class FileUploadServiceTest {
                     .thenReturn(ChunkManifestEncryption.MIN_FRAME_PLAIN_SIZE - 1);
             GeneralException tooSmall = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileUploadService, "initializeEncryptionState", new FileUploadState()));
+                    () -> legacyChunkUploadService.initializeEncryptionState(
+                            new FileUploadState(), encryptionProperties));
             assertEquals(ResultEnum.PARAM_ERROR, tooSmall.getResultEnum());
 
             when(encryptionProperties.getFramePlainSize())
                     .thenReturn(ChunkManifestEncryption.MAX_FRAME_PLAIN_SIZE + 1);
             GeneralException tooLarge = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileUploadService, "initializeEncryptionState", new FileUploadState()));
+                    () -> legacyChunkUploadService.initializeEncryptionState(
+                            new FileUploadState(), encryptionProperties));
             assertEquals(ResultEnum.PARAM_ERROR, tooLarge.getResultEnum());
 
             when(encryptionProperties.getWriterFormat()).thenReturn("v3");
             GeneralException unsupported = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileUploadService, "initializeEncryptionState", new FileUploadState()));
+                    () -> legacyChunkUploadService.initializeEncryptionState(
+                            new FileUploadState(), encryptionProperties));
             assertEquals(ResultEnum.PARAM_ERROR, unsupported.getResultEnum());
             verifyNoInteractions(framedAeadWriter);
         }
@@ -3670,8 +3652,7 @@ class FileUploadServiceTest {
         @Test
         void shouldAcceptCompleteFramedChunkState() {
             FileUploadState state = framedState("complete-framed", 2);
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "requireCompleteChunkState", state, 2));
+            assertDoesNotThrow(() -> directUploadFinalizationService.requireCompleteChunkState(state, 2));
             assertTrue(state.getKeys().isEmpty());
         }
 
@@ -3698,8 +3679,7 @@ class FileUploadServiceTest {
                 mutation.accept(state);
                 RetryableException error = assertThrows(
                         RetryableException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService, "requireCompleteChunkState", state, 2));
+                        () -> directUploadFinalizationService.requireCompleteChunkState(state, 2));
                 assertEquals(ResultEnum.SERVICE_UNAVAILABLE, error.getResultEnum());
             }
 
@@ -3723,8 +3703,7 @@ class FileUploadServiceTest {
                 mutation.accept(state);
                 assertThrows(
                         RetryableException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService, "requireCompleteChunkState", state, 2));
+                        () -> directUploadFinalizationService.requireCompleteChunkState(state, 2));
             }
         }
 
@@ -3734,8 +3713,7 @@ class FileUploadServiceTest {
         @Test
         void shouldRejectMissingLegacyCompletionEvidence() {
             FileUploadState valid = completionState("legacy-complete", true);
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "requireCompleteChunkState", valid, 1));
+            assertDoesNotThrow(() -> directUploadFinalizationService.requireCompleteChunkState(valid, 1));
 
             List<Consumer<FileUploadState>> mutations = List.of(
                     state -> state.setUploadedChunks(null),
@@ -3752,8 +3730,7 @@ class FileUploadServiceTest {
                 mutation.accept(state);
                 assertThrows(
                         RetryableException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService, "requireCompleteChunkState", state, 1));
+                        () -> directUploadFinalizationService.requireCompleteChunkState(state, 1));
             }
 
             List<Consumer<FileUploadState>> indexedMutations = List.of(
@@ -3781,8 +3758,7 @@ class FileUploadServiceTest {
                 mutation.accept(state);
                 assertThrows(
                         RetryableException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService, "requireCompleteChunkState", state, 1));
+                        () -> directUploadFinalizationService.requireCompleteChunkState(state, 1));
             }
         }
 
@@ -3795,8 +3771,7 @@ class FileUploadServiceTest {
             Arrays.fill(digest, (byte) 0x2a);
             String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
             String expected = "sha256:" + HexFormat.of().formatHex(digest);
-            String actual = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "canonicalSha256FromBase64Url", encoded);
+            String actual = uploadSessionSupport.canonicalSha256FromBase64Url(encoded);
             assertEquals(expected, actual);
         }
 
@@ -3813,14 +3788,12 @@ class FileUploadServiceTest {
             for (String value : invalidValues) {
                 GeneralException error = assertThrows(
                         GeneralException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService, "canonicalSha256FromBase64Url", value));
+                        () -> uploadSessionSupport.canonicalSha256FromBase64Url(value));
                 assertEquals(ResultEnum.FILE_RECORD_ERROR, error.getResultEnum());
             }
             GeneralException nullError = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileUploadService, "canonicalSha256FromBase64Url", (String) null));
+                    () -> uploadSessionSupport.canonicalSha256FromBase64Url(null));
             assertEquals(ResultEnum.FILE_RECORD_ERROR, nullError.getResultEnum());
         }
 
@@ -3831,8 +3804,7 @@ class FileUploadServiceTest {
         void shouldGenerateFramedFileParam() {
             FileUploadState state = framedState("framed-param", 1);
             state.setContentHash(CONTENT_HASH);
-            String fileParam = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "generateFileParam", state);
+            String fileParam = uploadSessionSupport.generateFileParam(state);
 
             assertTrue(fileParam.contains("\"encryptionAlgorithm\":\"FRAMED_AEAD_V2\""));
             assertTrue(fileParam.contains(ChunkManifestEncryption.SUITE_FRAMED_V2));
@@ -3867,8 +3839,7 @@ class FileUploadServiceTest {
                 mutation.accept(state);
                 GeneralException error = assertThrows(
                         GeneralException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService, "generateFileParam", state));
+                        () -> uploadSessionSupport.generateFileParam(state));
                 assertEquals(ResultEnum.FILE_RECORD_ERROR, error.getResultEnum());
             }
         }
@@ -3889,11 +3860,9 @@ class FileUploadServiceTest {
             Path taskPath = root.resolve("processed/task.tmp");
             Files.createDirectories(rawPath.getParent());
             Files.write(rawPath, plain);
-            String trustedHash = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "calculateChunkHashBase64", rawPath);
+            String trustedHash = uploadSessionSupport.calculateChunkHashBase64(rawPath);
             state.getChunkHashes().put("chunk_0", trustedHash);
-            String plainHash = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "canonicalSha256FromBase64Url", trustedHash);
+            String plainHash = uploadSessionSupport.canonicalSha256FromBase64Url(trustedHash);
             when(redisStateManager.getState(clientId)).thenReturn(state);
             doAnswer(invocation -> {
                 state.getProcessedChunks().add(0);
@@ -3909,10 +3878,7 @@ class FileUploadServiceTest {
                     });
 
             try {
-                ReflectionTestUtils.invokeMethod(
-                        fileUploadService,
-                        "processChunkWithSessionAndChunkLocks",
-                        SUID,
+                legacyChunkUploadService.processChunkWithSessionAndChunkLocks(
                         state,
                         state,
                         0,
@@ -3947,18 +3913,15 @@ class FileUploadServiceTest {
             Path taskPath = root.resolve("processed/task.tmp");
             Files.createDirectories(rawPath.getParent());
             Files.write(rawPath, new byte[1024]);
-            String trustedHash = ReflectionTestUtils.invokeMethod(
-                    fileUploadService, "calculateChunkHashBase64", rawPath);
+            String trustedHash = uploadSessionSupport.calculateChunkHashBase64(rawPath);
             state.getChunkHashes().put("chunk_0", trustedHash);
 
             try {
                 state.setFileDataKey(null);
                 GeneralException checkpointError = assertThrows(
                         GeneralException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService,
-                                "processChunkWithSessionAndChunkLocks",
-                                SUID, state, state, 0, rawPath, processedPath, taskPath, trustedHash));
+                        () -> legacyChunkUploadService.processChunkWithSessionAndChunkLocks(
+                                state, state, 0, rawPath, processedPath, taskPath, trustedHash));
                 assertEquals(ResultEnum.FILE_RECORD_ERROR, checkpointError.getResultEnum());
                 state.setFileDataKey(new byte[FramedAeadCrypto.FILE_DEK_SIZE]);
 
@@ -3966,10 +3929,8 @@ class FileUploadServiceTest {
                 state.getChunkHashes().put("chunk_0", wrongHash);
                 GeneralException hashError = assertThrows(
                         GeneralException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService,
-                                "processChunkWithSessionAndChunkLocks",
-                                SUID, state, state, 0, rawPath, processedPath, taskPath, trustedHash));
+                        () -> legacyChunkUploadService.processChunkWithSessionAndChunkLocks(
+                                state, state, 0, rawPath, processedPath, taskPath, trustedHash));
                 assertEquals(ResultEnum.FILE_UPLOAD_ERROR, hashError.getResultEnum());
                 state.getChunkHashes().put("chunk_0", trustedHash);
 
@@ -3978,10 +3939,8 @@ class FileUploadServiceTest {
                         .thenThrow(new IOException("writer unavailable"));
                 assertThrows(
                         java.io.UncheckedIOException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService,
-                                "processChunkWithSessionAndChunkLocks",
-                                SUID, state, state, 0, rawPath, processedPath, taskPath, trustedHash));
+                        () -> legacyChunkUploadService.processChunkWithSessionAndChunkLocks(
+                                state, state, 0, rawPath, processedPath, taskPath, trustedHash));
                 assertFalse(Files.exists(processedPath));
             } finally {
                 deleteTempTree(root);
@@ -4123,10 +4082,15 @@ class FileUploadServiceTest {
         }
 
         /**
-         * 直接调用私有方法并向测试暴露其原始 checked exception，避免反射包装掩盖失败原因。
+         * 直接调用 LegacyChunkUploadService#completeFileProcessing，保留原始 checked exception。
          */
         private Object invokeChecked(String methodName, Class<?>[] parameterTypes, Object... arguments)
                 throws Throwable {
+            if ("completeFileProcessing".equals(methodName)) {
+                legacyChunkUploadService.completeFileProcessing(
+                        (String) arguments[0], (FileUploadState) arguments[1]);
+                return null;
+            }
             Method method = FileUploadServiceImpl.class.getDeclaredMethod(methodName, parameterTypes);
             method.setAccessible(true);
             try {
@@ -4265,12 +4229,8 @@ class FileUploadServiceTest {
                     .thenReturn(Optional.of(manifest));
 
             try {
-                Boolean recovered = ReflectionTestUtils.invokeMethod(
-                        fileUploadService,
-                        "recoverLegacySuccessFinalization",
-                        USER_ID,
-                        SUID,
-                        state);
+                Boolean recovered = uploadSessionSupport.recoverLegacySuccessFinalization(
+                        USER_ID, SUID, state);
 
                 assertTrue(recovered);
                 assertEquals("manifest-hash-9400", state.getManifestHash());
@@ -4342,12 +4302,7 @@ class FileUploadServiceTest {
             try {
                 RetryableException failure = assertThrows(
                         RetryableException.class,
-                        () -> ReflectionTestUtils.invokeMethod(
-                                fileUploadService,
-                                "recoverLegacySuccessFinalization",
-                                USER_ID,
-                                SUID,
-                                state));
+                        () -> uploadSessionSupport.recoverLegacySuccessFinalization(USER_ID, SUID, state));
 
                 assertEquals(ResultEnum.SERVICE_UNAVAILABLE, failure.getResultEnum());
                 assertTrue(Files.isRegularFile(uploadEvidence));

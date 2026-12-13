@@ -901,4 +901,23 @@ describe("upload store extra branches", () => {
       });
     }
   });
+
+  it("calculateOptimalChunkSize 应在 NaN 时回退最大规则分片，且 buildDirectUploadParts 应保持并发哈希索引顺序", async () => {
+    const { buildDirectUploadParts, calculateOptimalChunkSize } =
+      await import("./upload/uploadHelpers");
+
+    expect(calculateOptimalChunkSize(Number.NaN)).toBe(50 * 1024 * 1024);
+
+    const file = new File([new Uint8Array(10)], "multi-chunk.bin", {
+      type: "application/octet-stream",
+    });
+    const parts = await buildDirectUploadParts(file, 2, 5);
+
+    expect(parts).toHaveLength(5);
+    expect(parts.map((part) => part.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(parts.every((part) => part.size === 2)).toBe(true);
+    expect(parts.every((part) => part.plainHash.startsWith("sha256:"))).toBe(
+      true,
+    );
+  });
 });

@@ -665,6 +665,17 @@ public class StorageProperties {
         int effectiveReplicationFactor = getEffectiveReplicationFactor();
 
         if (isDelegatedMode()) {
+            if (activeDomains.size() > 1) {
+                log.warn("Storage is in DELEGATED mode but multiple activeDomains={} are configured; only primary node routing is used.",
+                        activeDomains);
+            }
+            if (standbyDomain != null && !standbyDomain.isBlank()) {
+                log.warn("Storage is in DELEGATED mode; standbyDomain='{}' is ignored.", standbyDomain);
+            }
+            if (replication != null && replication.getFactor() != null && replication.getFactor() > 1) {
+                log.warn("Storage is in DELEGATED mode; replication.factor={} is ignored and overridden to 1.",
+                        replication.getFactor());
+            }
             log.info("Storage running in DELEGATED mode (activeDomains={}); cross-domain replication, standby promotion, and degraded-write sync are delegated to the backing S3 engine.",
                     activeDomains);
         } else if (isSingleDomainMode()) {

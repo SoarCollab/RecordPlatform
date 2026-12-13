@@ -2,6 +2,7 @@ package cn.flying.service.sunset;
 
 import cn.flying.common.constant.ResultEnum;
 import cn.flying.common.exception.GeneralException;
+import cn.flying.common.tenant.TenantContext;
 import cn.flying.dao.dto.File;
 import cn.flying.dao.mapper.AttestationBatchMapper;
 import cn.flying.dao.mapper.AttestationLeafMapper;
@@ -31,26 +32,32 @@ import cn.flying.service.verifier.ProofBundleVerifierImpl;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
+import java.util.Optional;
 import java.util.concurrent.Executor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
- * Verifies sunset deprecation markers, runtime kill switches, and invocation counters
- * for legacy upload, proof-bundle v1.1, and plaintext-v0 key delivery paths.
+ * Verifies sunset deprecation markers, runtime kill switches, dynamic Nacos/Environment reload,
+ * and unified invocation counters for legacy upload, proof-bundle v1.1, and plaintext-v0 paths.
  */
 @DisplayName("LegacyPathSunsetSwitch Tests")
 class LegacyPathSunsetSwitchTest {
 
     @Test
-    @DisplayName("Legacy upload mutations should block and increment metric when disabled")
+    @DisplayName("Legacy upload kill switch should block startUpload while letting in-flight sessions drain")
     @SuppressWarnings("deprecation")
-    void legacyUploadMutationsShouldBlockWhenDisabled() {
+    void legacyUploadMutationsShouldBlockNewSessionsAndDrainInFlightWhenDisabled() {
         LegacyChunkUploadService service = new LegacyChunkUploadService(
                 mock(FileUploadRedisStateManager.class),
                 mock(EncryptionStrategyFactory.class),
@@ -72,29 +79,66 @@ class LegacyPathSunsetSwitchTest {
                     assertThat(ge.getResultEnum()).isEqualTo(ResultEnum.FILE_UPLOAD_ERROR);
                     assertThat(String.valueOf(ge.getData())).contains("后端代理分片上传已停用");
                 });
-        assertThatThrownBy(() -> service.uploadChunk(1L, "cid", 0, null, (Executor) Runnable::run))
-                .isInstanceOf(GeneralException.class);
-        assertThatThrownBy(() -> service.completeUpload(1L, "cid", (Executor) Runnable::run, null, this))
-                .isInstanceOf(GeneralException.class);
-        assertThatThrownBy(() -> service.pauseUpload(1L, "cid"))
-                .isInstanceOf(GeneralException.class);
-        assertThatThrownBy(() -> service.resumeUpload(1L, "cid"))
-                .isInstanceOf(GeneralException.class);
 
-        double blockedCount = meterRegistry.counter(
-                LegacyChunkUploadService.METRIC_LEGACY_PATH_INVOCATIONS,
-                "path", "proxy_chunk_upload",
+        // In-flight operations continue past the kill switch and report UPLOAD_SESSION_NOT_FOUND rather than blocking.
+        assertThatThrownBy(() -> service.uploadChunk(1L, "cid", 0, null, (Executor) Runnable::run))
+                .isInstanceOf(GeneralException.class)
+                .satisfies(ex -> assertThat(((GeneralException) ex).getResultEnum())
+                        .isEqualTo(ResultEnum.UPLOAD_SESSION_NOT_FOUND));
+        assertThatThrownBy(() -> service.completeUpload(1L, "cid", (Executor) Runnable::run, null, this))
+                .isInstanceOf(GeneralException.class)
+                .satisfies(ex -> assertThat(((GeneralException) ex).getResultEnum())
+                        .isEqualTo(ResultEnum.UPLOAD_SESSION_NOT_FOUND));
+        assertThatThrownBy(() -> service.pauseUpload(1L, "cid"))
+                .isInstanceOf(GeneralException.class)
+                .satisfies(ex -> assertThat(((GeneralException) ex).getResultEnum())
+                        .isEqualTo(ResultEnum.UPLOAD_SESSION_NOT_FOUND));
+        assertThatThrownBy(() -> service.resumeUpload(1L, "cid"))
+                .isInstanceOf(GeneralException.class)
+                .satisfies(ex -> assertThat(((GeneralException) ex).getResultEnum())
+                        .isEqualTo(ResultEnum.UPLOAD_SESSION_NOT_FOUND));
+        assertThatThrownBy(() -> service.getUploadProgress(1L, "missing"))
+                .isInstanceOf(GeneralException.class)
+                .satisfies(ex -> assertThat(((GeneralException) ex).getResultEnum())
+                        .isEqualTo(ResultEnum.UPLOAD_SESSION_NOT_FOUND));
+
+        assertThat(meterRegistry.counter(
+                LegacyPathTelemetry.METRIC_NAME,
+                "path", LegacyPathTelemetry.PATH_LEGACY_CHUNK_PROXY_UPLOAD,
                 "operation", "startUpload",
-                "outcome", "blocked"
-        ).count();
-        assertThat(blockedCount).isEqualTo(1.0);
+                "outcome", LegacyPathTelemetry.OUTCOME_DISABLED
+        ).count()).isEqualTo(1.0);
+        assertThat(meterRegistry.counter(
+                LegacyPathTelemetry.METRIC_NAME,
+                "path", LegacyPathTelemetry.PATH_LEGACY_CHUNK_PROXY_UPLOAD,
+                "operation", "uploadChunk",
+                "outcome", LegacyPathTelemetry.OUTCOME_ALLOWED
+        ).count()).isEqualTo(1.0);
+        assertThat(meterRegistry.counter(
+                LegacyPathTelemetry.METRIC_NAME,
+                "path", LegacyPathTelemetry.PATH_LEGACY_CHUNK_PROXY_UPLOAD,
+                "operation", "completeUpload",
+                "outcome", LegacyPathTelemetry.OUTCOME_ALLOWED
+        ).count()).isEqualTo(1.0);
+        assertThat(meterRegistry.counter(
+                LegacyPathTelemetry.METRIC_NAME,
+                "path", LegacyPathTelemetry.PATH_LEGACY_CHUNK_PROXY_UPLOAD,
+                "operation", "getUploadProgress",
+                "outcome", LegacyPathTelemetry.OUTCOME_ALLOWED
+        ).count()).isEqualTo(1.0);
     }
 
     @Test
-    @DisplayName("Legacy upload read-only query paths remain allowed for in-flight sessions when disabled")
+    @DisplayName("Legacy proxy and proof switches dynamically resolve Nacos/Environment updates")
     @SuppressWarnings("deprecation")
-    void legacyUploadProgressShouldReportNotFoundRatherThanSwitchBlockWhenDisabled() {
-        LegacyChunkUploadService service = new LegacyChunkUploadService(
+    void runtimeSwitchesReadLiveEnvironmentProperties() {
+        MockEnvironment env = new MockEnvironment()
+                .withProperty("upload.legacy-proxy.enabled", "true")
+                .withProperty("proof.legacy-bundle-v1-1.enabled", "true");
+        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
+        beanFactory.addBean("environment", env);
+
+        LegacyChunkUploadService uploadService = new LegacyChunkUploadService(
                 mock(FileUploadRedisStateManager.class),
                 mock(EncryptionStrategyFactory.class),
                 mock(FramedAeadWriter.class),
@@ -102,28 +146,36 @@ class LegacyPathSunsetSwitchTest {
                 mock(DirectUploadFinalizationService.class),
                 mock(UploadCleanupRecoveryService.class)
         );
-        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
-        service.setMeterRegistry(meterRegistry);
-        service.setLegacyProxyEnabled(false);
+        ReflectionTestUtils.setField(uploadService, "environmentProvider",
+                beanFactory.getBeanProvider(org.springframework.core.env.Environment.class));
 
-        assertThatThrownBy(() -> service.getUploadProgress(1L, "missing"))
-                .isInstanceOf(GeneralException.class)
-                .satisfies(ex -> assertThat(((GeneralException) ex).getResultEnum())
-                        .isEqualTo(ResultEnum.UPLOAD_SESSION_NOT_FOUND));
+        ProofBundleServiceImpl proofService = new ProofBundleServiceImpl(
+                mock(FileMapper.class),
+                mock(AttestationLeafMapper.class),
+                mock(AttestationBatchMapper.class),
+                mock(FileRemoteClient.class),
+                mock(ChunkManifestService.class),
+                mock(ManifestGovernanceStatusService.class),
+                mock(CryptoSuitePolicyService.class),
+                mock(AttestationBatchPersistenceService.class)
+        );
+        ReflectionTestUtils.setField(proofService, "environmentProvider",
+                beanFactory.getBeanProvider(org.springframework.core.env.Environment.class));
 
-        double allowedCount = meterRegistry.counter(
-                LegacyChunkUploadService.METRIC_LEGACY_PATH_INVOCATIONS,
-                "path", "proxy_chunk_upload",
-                "operation", "getUploadProgress",
-                "outcome", "allowed"
-        ).count();
-        assertThat(allowedCount).isEqualTo(1.0);
+        assertThat(uploadService.isLegacyProxyEnabled()).isTrue();
+        assertThat(proofService.isLegacyBundleV11Enabled()).isTrue();
+
+        env.setProperty("upload.legacy-proxy.enabled", "false");
+        env.setProperty("proof.legacy-bundle-v1-1.enabled", "false");
+
+        assertThat(uploadService.isLegacyProxyEnabled()).isFalse();
+        assertThat(proofService.isLegacyBundleV11Enabled()).isFalse();
     }
 
     @Test
-    @DisplayName("Legacy proof bundle v1.1 export should block and count metric when disabled")
+    @DisplayName("Legacy proof bundle v1.1 records disabled when off and allowed when enabled")
     @SuppressWarnings("deprecation")
-    void proofBundleV11ShouldBlockWhenDisabled() {
+    void proofBundleV11ShouldRecordDisabledAndAllowedOutcomes() {
         ProofBundleServiceImpl service = new ProofBundleServiceImpl(
                 mock(FileMapper.class),
                 mock(AttestationLeafMapper.class),
@@ -136,53 +188,66 @@ class LegacyPathSunsetSwitchTest {
         );
         SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
         service.setMeterRegistry(meterRegistry);
-        service.setLegacyBundleV11Enabled(false);
 
+        service.setLegacyBundleV11Enabled(false);
         assertThatThrownBy(() -> service.exportByFileId(1L, 100L))
                 .isInstanceOf(GeneralException.class)
                 .satisfies(ex -> {
                     GeneralException ge = (GeneralException) ex;
-                    assertThat(ge.getResultEnum()).isEqualTo(ResultEnum.PARAM_IS_INVALID);
+                    assertThat(ge.getResultEnum()).isEqualTo(ResultEnum.FILE_ACCEPT_NOT_SUPPORT);
                     assertThat(String.valueOf(ge.getData())).contains("未签名证明包 v1.1 已停用");
                 });
         assertThatThrownBy(() -> service.exportByLeafId(1L, 200L))
                 .isInstanceOf(GeneralException.class)
                 .satisfies(ex -> {
                     GeneralException ge = (GeneralException) ex;
-                    assertThat(ge.getResultEnum()).isEqualTo(ResultEnum.PARAM_IS_INVALID);
+                    assertThat(ge.getResultEnum()).isEqualTo(ResultEnum.FILE_ACCEPT_NOT_SUPPORT);
                     assertThat(String.valueOf(ge.getData())).contains("未签名证明包 v1.1 已停用");
                 });
 
+        service.setLegacyBundleV11Enabled(true);
+        assertThatThrownBy(() -> TenantContext.callWithTenant(1L, () -> service.exportByFileId(1L, 100L)))
+                .isInstanceOf(GeneralException.class)
+                .satisfies(ex -> assertThat(((GeneralException) ex).getResultEnum())
+                        .isEqualTo(ResultEnum.FILE_NOT_EXIST));
+
         assertThat(meterRegistry.counter(
-                ProofBundleServiceImpl.METRIC_LEGACY_PATH_INVOCATIONS,
-                "path", "proof_bundle_v1_1",
+                LegacyPathTelemetry.METRIC_NAME,
+                "path", LegacyPathTelemetry.PATH_LEGACY_PROOF_BUNDLE_V1_1,
                 "operation", "exportByFileId",
-                "outcome", "blocked"
+                "outcome", LegacyPathTelemetry.OUTCOME_DISABLED
         ).count()).isEqualTo(1.0);
         assertThat(meterRegistry.counter(
-                ProofBundleServiceImpl.METRIC_LEGACY_PATH_INVOCATIONS,
-                "path", "proof_bundle_v1_1",
+                LegacyPathTelemetry.METRIC_NAME,
+                "path", LegacyPathTelemetry.PATH_LEGACY_PROOF_BUNDLE_V1_1,
                 "operation", "exportByLeafId",
-                "outcome", "blocked"
+                "outcome", LegacyPathTelemetry.OUTCOME_DISABLED
+        ).count()).isEqualTo(1.0);
+        assertThat(meterRegistry.counter(
+                LegacyPathTelemetry.METRIC_NAME,
+                "path", LegacyPathTelemetry.PATH_LEGACY_PROOF_BUNDLE_V1_1,
+                "operation", "exportByFileId",
+                "outcome", LegacyPathTelemetry.OUTCOME_ALLOWED
         ).count()).isEqualTo(1.0);
     }
 
     @Test
-    @DisplayName("Hard-expired plaintext-v0 delivery should record blocked counter")
+    @DisplayName("Plaintext-v0 delivery records disabled past deadline and allowed inside migration window")
     @SuppressWarnings("deprecation")
-    void plaintextV0ShouldRecordBlockedInvocationPastDeadline() {
+    void plaintextV0ShouldRecordDisabledAndAllowedOutcomes() {
         FileKeyDeliveryProperties properties = new FileKeyDeliveryProperties();
         properties.setGrantTtl(Duration.ofSeconds(60));
         properties.setRetryWindow(Duration.ofSeconds(10));
         properties.setMaxSameSessionRetries(1);
         SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        FileKeyEnvelopeService envelopeService = mock(FileKeyEnvelopeService.class);
 
         FileKeyGrantService grantService = new FileKeyGrantService(
                 mock(StringRedisTemplate.class),
                 mock(FileMapper.class),
                 mock(FileShareMapper.class),
                 mock(FriendFileShareMapper.class),
-                mock(FileKeyEnvelopeService.class),
+                envelopeService,
                 properties,
                 meterRegistry
         );
@@ -198,10 +263,23 @@ class LegacyPathSunsetSwitchTest {
                 .isInstanceOf(GeneralException.class);
 
         assertThat(meterRegistry.counter(
-                "record_platform_legacy_path_invocations_total",
-                "path", "plaintext_v0_key_delivery",
+                LegacyPathTelemetry.METRIC_NAME,
+                "path", LegacyPathTelemetry.PATH_LEGACY_KEY_GRANT_PLAINTEXT_V0,
                 "operation", "deliverLegacyPlaintext",
-                "outcome", "blocked"
+                "outcome", LegacyPathTelemetry.OUTCOME_DISABLED
+        ).count()).isEqualTo(1.0);
+
+        properties.setLegacyPlaintextEnabled(true);
+        properties.setLegacyPlaintextNotAfter(java.time.Instant.now().plusSeconds(60));
+        when(envelopeService.unwrapGrantBinding(any(), any(), any(), any()))
+                .thenReturn(Optional.of("legacy-plaintext-key"));
+        assertThat(grantService.deliverLegacyPlaintext(file, binding, 10L))
+                .isEqualTo("legacy-plaintext-key");
+        assertThat(meterRegistry.counter(
+                LegacyPathTelemetry.METRIC_NAME,
+                "path", LegacyPathTelemetry.PATH_LEGACY_KEY_GRANT_PLAINTEXT_V0,
+                "operation", "deliverLegacyPlaintext",
+                "outcome", LegacyPathTelemetry.OUTCOME_ALLOWED
         ).count()).isEqualTo(1.0);
     }
 

@@ -88,46 +88,47 @@ public class DistributedStorageServiceImpl implements DistributedStorageService 
     @Resource
     private StorageClusterAdminService storageClusterAdminService;
 
+    @Resource
+    private StorageBucketSupport bucketSupport;
+
     @Resource(name = "storageUploadExecutor")
     private ExecutorService uploadExecutor;
 
-    private final StorageBucketSupport bucketSupport = new StorageBucketSupport();
-
     @Override
     public Result<List<byte[]>> getFileListByHash(List<String> filePathList, List<String> fileHashList) {
-        return readRouter().getFileListByHash(filePathList, fileHashList);
+        return storageReadRouter.getFileListByHash(filePathList, fileHashList);
     }
 
     @Override
     public Result<List<String>> getFileUrlListByHash(List<String> filePathList, List<String> fileHashList) {
-        return readRouter().getFileUrlListByHash(filePathList, fileHashList);
+        return storageReadRouter.getFileUrlListByHash(filePathList, fileHashList);
     }
 
     @Override
     public Result<StorageObjectHeadVO> headObject(String filePath, String fileHash) {
-        return readRouter().headObject(filePath, fileHash);
+        return storageReadRouter.headObject(filePath, fileHash);
     }
 
     @Override
     public Result<Long> getDegradedWriteCount() {
-        return clusterAdminService().getDegradedWriteCount();
+        return storageClusterAdminService.getDegradedWriteCount();
     }
 
     @Override
     public Result<CreateDirectMultipartUploadResponse> createDirectMultipartUpload(
             CreateDirectMultipartUploadRequest request) {
-        return orchestrator().createDirectMultipartUpload(request);
+        return directUploadOrchestrator.createDirectMultipartUpload(request);
     }
 
     @Override
     public Result<CompleteDirectMultipartUploadResponse> completeDirectMultipartUpload(
             CompleteDirectMultipartUploadRequest request) {
-        return orchestrator().completeDirectMultipartUpload(request);
+        return directUploadOrchestrator.completeDirectMultipartUpload(request);
     }
 
     @Override
     public Result<Boolean> abortDirectMultipartUpload(AbortDirectMultipartUploadRequest request) {
-        return orchestrator().abortDirectMultipartUpload(request);
+        return directUploadOrchestrator.abortDirectMultipartUpload(request);
     }
 
     @Override
@@ -181,7 +182,7 @@ public class DistributedStorageServiceImpl implements DistributedStorageService 
 
             String logicalPath = TenantContextUtil.buildChunkPath(fileHash);
             log.info("Stored chunk '{}' to {} node(s) (quorum={}/{}, path={})",
-                    fileHash, quorumResult.getSuccessCount(), quorumResult.getSuccessCount(),
+                    fileHash, quorumResult.getSuccessCount(), quorumSize,
                     targetNodes.size(), logicalPath);
 
             if (!delegatedMode) {
@@ -260,67 +261,32 @@ public class DistributedStorageServiceImpl implements DistributedStorageService 
 
     @Override
     public Result<Map<String, Boolean>> getClusterHealth() {
-        return clusterAdminService().getClusterHealth();
+        return storageClusterAdminService.getClusterHealth();
     }
 
     @Override
     public Result<StorageCapacityVO> getStorageCapacity() {
-        return clusterAdminService().getStorageCapacity();
+        return storageClusterAdminService.getStorageCapacity();
     }
 
     @Override
     public Result<Map<String, Map<String, Object>>> getDomainHealth() {
-        return clusterAdminService().getDomainHealth();
+        return storageClusterAdminService.getDomainHealth();
     }
 
     @Override
     public Result<List<String>> getChunkLocations(String chunkHash) {
-        return clusterAdminService().getChunkLocations(chunkHash);
+        return storageClusterAdminService.getChunkLocations(chunkHash);
     }
 
     @Override
     public Result<String> triggerRebalance(String targetDomain) {
-        return clusterAdminService().triggerRebalance(targetDomain);
+        return storageClusterAdminService.triggerRebalance(targetDomain);
     }
 
     @Override
     public Result<Map<String, Object>> getRebalanceStatus() {
-        return clusterAdminService().getRebalanceStatus();
-    }
-
-    private StorageReadRouter readRouter() {
-        if (storageReadRouter == null) {
-            storageReadRouter = new StorageReadRouter(clientManager, s3Monitor, faultDomainManager);
-        }
-        return storageReadRouter;
-    }
-
-    private DirectUploadOrchestrator orchestrator() {
-        if (directUploadOrchestrator == null) {
-            directUploadOrchestrator = new DirectUploadOrchestrator(
-                    clientManager,
-                    s3Monitor,
-                    storageProperties,
-                    faultDomainManager,
-                    directUploadPromotionService,
-                    directUploadStagingTracker
-            );
-        }
-        return directUploadOrchestrator;
-    }
-
-    private StorageClusterAdminService clusterAdminService() {
-        if (storageClusterAdminService == null) {
-            storageClusterAdminService = new StorageClusterAdminService(
-                    clientManager,
-                    s3Monitor,
-                    storageProperties,
-                    faultDomainManager,
-                    rebalanceService,
-                    degradedWriteTracker
-            );
-        }
-        return storageClusterAdminService;
+        return storageClusterAdminService.getRebalanceStatus();
     }
 
     private static class QuorumResult {
@@ -441,10 +407,22 @@ public class DistributedStorageServiceImpl implements DistributedStorageService 
                             continue;
                         }
                         if (repairFuture == null) {
+                            log.warn("Immediate repair skipped because async scheduling returned null: object={}, source={}, target={}",
+                                    objectPath, sourceNode, failedNode);
                             continue;
                         }
                         repairFuture.whenComplete((repaired, repairError) -> {
-                            if (repairError != null || !Boolean.TRUE.equals(repaired) || !trackForSync) {
+                            if (repairError != null) {
+                                log.warn("Immediate repair failed: object={}, source={}, target={}",
+                                        objectPath, sourceNode, failedNode, repairError);
+                                return;
+                            }
+                            if (!Boolean.TRUE.equals(repaired)) {
+                                log.warn("Immediate repair did not repair object: object={}, source={}, target={}",
+                                        objectPath, sourceNode, failedNode);
+                                return;
+                            }
+                            if (!trackForSync) {
                                 return;
                             }
                             try {

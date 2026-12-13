@@ -78,13 +78,15 @@ public final class MerkleAndChainTrustVerifier {
             VerificationSummaryBuilder summary
     ) {
         SignedProofBundleModel.MerkleProofEvidence merkle = evidence.merkleProof();
+        SignedProofBundleModel.ChunkManifestEvidence chunkManifest = evidence.chunkManifest();
         boolean valid = merkle != null
+                && chunkManifest != null
                 && SignedProofBundleContract.MERKLE_SCHEMA.equals(merkle.schemaVersion())
                 && "MANIFEST_HASH".equals(merkle.evidenceType())
                 && ProofHashes.PREFIXED_SHA256.matcher(orEmpty(merkle.evidenceHash())).matches()
                 && ProofHashes.PREFIXED_SHA256.matcher(
-                orEmpty(evidence.chunkManifest().manifestHash())).matches()
-                && ProofHashes.equalsSha256(merkle.evidenceHash(), evidence.chunkManifest().manifestHash())
+                orEmpty(chunkManifest.manifestHash())).matches()
+                && ProofHashes.equalsSha256(merkle.evidenceHash(), chunkManifest.manifestHash())
                 && MerkleProofs.PROOF_ALGORITHM.equals(merkle.proofAlgorithm())
                 && ProofHashes.RAW_SHA256.matcher(orEmpty(merkle.leafHash())).matches()
                 && ProofHashes.RAW_SHA256.matcher(orEmpty(merkle.merkleRoot())).matches()
@@ -126,11 +128,15 @@ public final class MerkleAndChainTrustVerifier {
                     "Immutable Sharing contract registry snapshot or fingerprint is invalid");
             return;
         }
+        SignedProofBundleModel.ChunkManifestEvidence chunkManifest = evidence.chunkManifest();
+        SignedProofBundleModel.MerkleProofEvidence merkleProof = evidence.merkleProof();
         boolean receiptValid = SignedProofBundleContract.CHAIN_SCHEMA.equals(receipt.schemaVersion())
                 && hasBoundedText(receipt.chainRecordId(), 256)
-                && Objects.equals(receipt.chainRecordId(), evidence.chunkManifest().chainRecordId())
+                && chunkManifest != null
+                && Objects.equals(receipt.chainRecordId(), chunkManifest.chainRecordId())
                 && ProofHashes.RAW_SHA256.matcher(orEmpty(receipt.batchChainRoot())).matches()
-                && receipt.batchChainRoot().equals(evidence.merkleProof().merkleRoot())
+                && merkleProof != null
+                && receipt.batchChainRoot().equals(merkleProof.merkleRoot())
                 && validOptionalTransactionHash(receipt.fileTransactionHash())
                 && validConfirmationMatrix(receipt);
         if (receiptValid) {
@@ -212,7 +218,14 @@ public final class MerkleAndChainTrustVerifier {
             VerificationAccumulator checks,
             VerificationSummaryBuilder summary
     ) {
-        SignedProofBundleModel.ContractRegistryEvidence registry = evidence.chainReceipt().contractRegistry();
+        SignedProofBundleModel.BlockchainReceiptEvidence chainReceipt = evidence.chainReceipt();
+        SignedProofBundleModel.Manifest manifest = evidence.manifest();
+        if (chainReceipt == null || manifest == null) {
+            checks.indeterminate("chain.live-root", "chain", VerificationCode.LIVE_CHAIN_UNKNOWN,
+                    "Live chain root cannot be queried without chain receipt and manifest evidence");
+            return;
+        }
+        SignedProofBundleModel.ContractRegistryEvidence registry = chainReceipt.contractRegistry();
         if (registry == null) {
             checks.indeterminate("chain.live-root", "chain", VerificationCode.LIVE_CHAIN_UNKNOWN,
                     "Live chain root cannot be queried without registry evidence");

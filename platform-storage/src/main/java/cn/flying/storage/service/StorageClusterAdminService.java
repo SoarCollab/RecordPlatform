@@ -267,6 +267,10 @@ public class StorageClusterAdminService {
         try {
             String taskId = rebalanceService.triggerManualRebalance(targetDomain);
             if (taskId == null) {
+                if (storageProperties != null && storageProperties.isDelegatedMode()) {
+                    return Result.error(ResultEnum.FILE_SERVICE_ERROR,
+                            "当前处于 DELEGATED 存储模式，再平衡由底层集群托管");
+                }
                 return Result.error(ResultEnum.FILE_SERVICE_ERROR, "再平衡功能已禁用");
             }
             return Result.success(taskId);

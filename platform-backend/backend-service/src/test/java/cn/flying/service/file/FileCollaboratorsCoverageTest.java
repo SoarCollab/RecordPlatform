@@ -80,6 +80,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -206,13 +207,15 @@ class FileCollaboratorsCoverageTest {
             });
             when(shareValidation.parseFileHashes("[\"h1\"]")).thenReturn(List.of("h1"));
             when(shareValidation.parseFileHashes("[]")).thenReturn(List.of());
-            when(repo.list(any())).thenReturn(List.of(new File().setFileName("doc.pdf")));
+            when(repo.list(any())).thenReturn(List.of(new File().setFileHash("h1").setFileName("doc.pdf")));
 
             IPage<FileShareVO> result = shareDownloadService.getUserShares(10L, new Page<>(1, 10), repo);
 
             assertThat(result.getTotal()).isEqualTo(5);
             assertThat(result.getRecords()).hasSize(5);
             assertThat(result.getRecords().get(0).getStatusDesc()).isEqualTo("有效");
+            assertThat(result.getRecords().get(0).getFileNames()).containsExactly("doc.pdf");
+            verify(repo, times(1)).list(any());
             assertThat(result.getRecords().get(0).getFileNames()).containsExactly("doc.pdf");
             assertThat(result.getRecords().get(1).getStatus()).isEqualTo(FileShare.STATUS_EXPIRED);
             assertThat(result.getRecords().get(1).getStatusDesc()).isEqualTo("已过期");
@@ -324,14 +327,14 @@ class FileCollaboratorsCoverageTest {
             when(fileMapper.selectOne(any())).thenReturn(ownerFile);
 
             when(fileRemoteClient.getFile("9", "H1")).thenReturn(Result.success(null));
-            assertThatThrownBy(() -> shareDownloadService.getSharedFileContent(2L, "S1", "H1", repo))
+            assertThatThrownBy(() -> shareDownloadService.getSharedFileContent("S1", "H1", repo))
                     .isInstanceOf(GeneralException.class)
                     .extracting(e -> ((GeneralException) e).getData())
                     .isEqualTo("无法获取文件详情");
 
             when(fileRemoteClient.getFile("9", "H1"))
                     .thenReturn(Result.success(new FileDetailVO("9", "a.txt", "{}", "", "H1", "2026", 1L, 1024L, "text/plain")));
-            assertThatThrownBy(() -> shareDownloadService.getSharedFileContent(2L, "S1", "H1", repo))
+            assertThatThrownBy(() -> shareDownloadService.getSharedFileContent("S1", "H1", repo))
                     .isInstanceOf(GeneralException.class)
                     .extracting(e -> ((GeneralException) e).getData())
                     .isEqualTo("文件内容为空");
@@ -342,7 +345,7 @@ class FileCollaboratorsCoverageTest {
             byte[] payload = "abc".getBytes(StandardCharsets.UTF_8);
             when(fileRemoteClient.getFileListByHash(any(), any())).thenReturn(Result.success(List.of(payload)));
 
-            List<byte[]> sharedBytes = shareDownloadService.getSharedFileContent(2L, "S1", "H1", repo);
+            List<byte[]> sharedBytes = shareDownloadService.getSharedFileContent("S1", "H1", repo);
             assertThat(sharedBytes).containsExactly(payload);
             verify(fileShareMapper).incrementAccessCount("S1");
 
@@ -701,14 +704,21 @@ class FileCollaboratorsCoverageTest {
             File parent = new File().setId(1L).setUid(1L).setTenantId(1L).setVersion(2);
             when(repo.baseMapper()).thenReturn(fileMapper);
             when(fileMapper.lockVersionGroupForProofLifecycle(1L, 100L)).thenReturn(1L);
+            when(repo.save(any(File.class))).thenReturn(true, false);
             try (MockedStatic<IdUtils> idMock = mockStatic(IdUtils.class)) {
-                idMock.when(IdUtils::nextEntityId).thenReturn(99L);
+                idMock.when(IdUtils::nextEntityId).thenReturn(99L, 100L);
                 File child = versionChainService.doCreateNewVersion(
                         1L, parent, 100L, "v3.txt", 1024L, "text/plain", repo);
                 assertThat(child.getId()).isEqualTo(99L);
                 assertThat(child.getVersion()).isEqualTo(3);
                 verify(fileMapper).clearLatestInChain(100L, 1L);
                 verify(repo).save(child);
+
+                assertThatThrownBy(() -> versionChainService.doCreateNewVersion(
+                        1L, parent, 100L, "v4.txt", 1024L, "text/plain", repo))
+                        .isInstanceOf(GeneralException.class)
+                        .extracting(e -> ((GeneralException) e).getData())
+                        .isEqualTo("创建新版本失败");
             }
         }
     }

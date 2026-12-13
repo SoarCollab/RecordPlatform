@@ -6,14 +6,29 @@ import cn.flying.common.exception.GeneralException;
 import cn.flying.common.util.IdUtils;
 import cn.flying.dao.dto.File;
 import cn.flying.dao.mapper.FileMapper;
+import cn.flying.dao.mapper.FileShareMapper;
+import cn.flying.dao.mapper.FileSourceMapper;
+import cn.flying.dao.mapper.ProofBundleIssuanceMapper;
 import cn.flying.service.QuotaService;
+import cn.flying.service.ShareAuditService;
+import cn.flying.service.file.FileCommandService;
+import cn.flying.service.file.FileFinalizationClaimSupport;
+import cn.flying.service.file.FileVersionChainService;
+import cn.flying.service.file.ShareCommandService;
+import cn.flying.service.file.ShareDownloadMetadataService;
+import cn.flying.service.file.ShareValidationSupport;
+import cn.flying.service.key.FileKeyEnvelopeService;
+import cn.flying.service.key.FileKeyGrantService;
+import cn.flying.service.manifest.ChunkManifestService;
+import cn.flying.service.manifest.backfill.ManifestGovernanceStatusService;
+import cn.flying.service.remote.FileRemoteClient;
+import cn.flying.service.saga.FileSagaOrchestrator;
 import cn.flying.test.builders.FileTestBuilder;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -22,6 +37,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.cache.CacheManager;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
@@ -57,7 +73,6 @@ class FileVersionServiceTest {
     @Mock
     private QuotaService quotaService;
 
-    @InjectMocks
     private FileServiceImpl fileService;
 
     private static final Long USER_ID = 100L;
@@ -73,6 +88,25 @@ class FileVersionServiceTest {
     @BeforeEach
     void setUp() {
         FileTestBuilder.resetIdCounter();
+        FileVersionChainService versionChainService = new FileVersionChainService(
+                redissonClient, quotaService, transactionTemplate, mock(ProofBundleIssuanceMapper.class));
+        FileFinalizationClaimSupport claimSupport = new FileFinalizationClaimSupport(
+                transactionTemplate, mock(FileKeyEnvelopeService.class), versionChainService);
+        FileCommandService commandService = new FileCommandService(
+                mock(FileRemoteClient.class), mock(FileSagaOrchestrator.class),
+                mock(CacheManager.class), claimSupport, versionChainService);
+        FileShareMapper fileShareMapper = mock(FileShareMapper.class);
+        ShareValidationSupport shareValidation = new ShareValidationSupport(fileShareMapper);
+        ShareCommandService shareCommandService = new ShareCommandService(
+                mock(FileRemoteClient.class), fileShareMapper, mock(FileSourceMapper.class),
+                mock(ShareAuditService.class), mock(FileKeyEnvelopeService.class), shareValidation);
+        ShareDownloadMetadataService shareDownloadMetadataService = new ShareDownloadMetadataService(
+                mock(FileRemoteClient.class), fileShareMapper, mock(FileKeyEnvelopeService.class),
+                mock(FileKeyGrantService.class), mock(ChunkManifestService.class),
+                mock(ManifestGovernanceStatusService.class), shareValidation);
+        fileService = new FileServiceImpl(
+                versionChainService, claimSupport, commandService,
+                shareCommandService, shareDownloadMetadataService);
         ReflectionTestUtils.setField(fileService, "baseMapper", fileMapper);
         lenient().when(transactionTemplate.execute(any())).thenAnswer(invocation -> {
             @SuppressWarnings("unchecked")

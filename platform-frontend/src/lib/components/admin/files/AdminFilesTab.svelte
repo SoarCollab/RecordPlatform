@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { AdminFileStatus, type AdminFileVO } from "$api/types";
+  import {
+    AdminFileStatus,
+    AdminFileStatusLabel,
+    type AdminFileVO,
+  } from "$api/types";
   import { formatDateTime, formatFileSize } from "$utils/format";
   import { isFilePreviewable } from "$utils/file-preview";
-  import { Badge } from "$components/ui/badge";
+  import { Badge, type BadgeVariant } from "$components/ui/badge";
   import { Button } from "$components/ui/button";
   import * as Card from "$components/ui/card";
   import DateTimePicker from "$components/ui/date-picker/date-time-picker.svelte";
   import { Input } from "$components/ui/input";
   import * as Table from "$components/ui/table";
-
-  type BadgeVariant = "default" | "secondary" | "destructive" | "outline";
 
   interface Props {
     files: AdminFileVO[];
@@ -23,7 +25,7 @@
     filesStartTime: string;
     filesEndTime: string;
     downloadingHash: string | null;
-    getStatusBadgeVariant: (status: number) => BadgeVariant;
+    getFileStatusBadgeVariant: (status: number) => BadgeVariant;
     onSearch: () => void;
     onClearFilters: () => void;
     onLoadFiles: () => void;
@@ -45,7 +47,7 @@
     filesStartTime = $bindable(""),
     filesEndTime = $bindable(""),
     downloadingHash,
-    getStatusBadgeVariant,
+    getFileStatusBadgeVariant,
     onSearch,
     onClearFilters,
     onLoadFiles,
@@ -72,17 +74,18 @@
         />
 
         <select
+          aria-label="文件状态筛选"
           bind:value={filesStatus}
           class="bg-background focus:border-primary h-9 w-full rounded-md border px-3 text-sm focus:outline-none"
         >
           <option value="">全部状态</option>
-          <option value={0}>处理中</option>
-          <option value={1}>已完成</option>
-          <option value={2}>已删除</option>
-          <option value={-1}>失败</option>
+          {#each [AdminFileStatus.PROCESSING, AdminFileStatus.COMPLETED, AdminFileStatus.DELETED, AdminFileStatus.FAILED] as statusValue}
+            <option value={statusValue}>{AdminFileStatusLabel[statusValue]}</option>
+          {/each}
         </select>
 
         <select
+          aria-label="文件来源筛选"
           bind:value={filesSourceType}
           class="bg-background focus:border-primary h-9 w-full rounded-md border px-3 text-sm focus:outline-none"
         >
@@ -147,7 +150,7 @@
               </Table.Cell>
               <Table.Cell>{formatFileSize(file.fileSize)}</Table.Cell>
               <Table.Cell>
-                <Badge variant={getStatusBadgeVariant(file.status)}>
+                <Badge variant={getFileStatusBadgeVariant(file.status)}>
                   {file.statusDesc}
                 </Badge>
               </Table.Cell>
@@ -250,7 +253,7 @@
           <Button
             variant="outline"
             size="sm"
-            disabled={filesPageNum <= 1}
+            disabled={filesPageNum <= 1 || filesLoading}
             onclick={() => {
               filesPageNum--;
               onLoadFiles();
@@ -261,7 +264,7 @@
           <Button
             variant="outline"
             size="sm"
-            disabled={filesPageNum >= filesTotalPages}
+            disabled={filesPageNum >= filesTotalPages || filesLoading}
             onclick={() => {
               filesPageNum++;
               onLoadFiles();

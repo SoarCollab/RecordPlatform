@@ -111,7 +111,7 @@
     );
   }
 
-  async function loadFiles(silent = false) {
+  async function loadFiles(silent = false, targetPage = page) {
     if (
       startTime &&
       endTime &&
@@ -123,10 +123,12 @@
       return;
     }
 
+    const previousPage = page;
+    page = targetPage;
     if (!silent) loading = true;
     try {
       const result = await getFiles({
-        pageNum: page,
+        pageNum: targetPage,
         pageSize,
         keyword: keyword || undefined,
         status: toFileStatusQuery(statusFilter),
@@ -137,6 +139,7 @@
       total = result.total;
       pruneSelectedFiles();
     } catch (err) {
+      page = previousPage;
       if (!silent)
         notifications.error(
           "加载失败",
@@ -148,8 +151,7 @@
   }
 
   function handleSearch(): void {
-    page = 1;
-    loadFiles();
+    loadFiles(false, 1);
   }
 
   function handleReset(): void {
@@ -157,9 +159,8 @@
     statusFilter = "";
     startTime = "";
     endTime = "";
-    page = 1;
     selectedFileIds = new Set();
-    loadFiles();
+    loadFiles(false, 1);
   }
 
   function toggleSelectAll(checked: boolean): void {
@@ -457,14 +458,14 @@
   <FileListTable
     {files}
     {loading}
-    bind:page
+    {page}
     {total}
     {pageSize}
     {selectedFileIds}
     {selectableFiles}
     {allCurrentPageSelected}
     downloadTasks={download.tasks}
-    onLoadFiles={() => loadFiles()}
+    onPageChange={(nextPage) => loadFiles(false, nextPage)}
     onToggleSelectAll={toggleSelectAll}
     onToggleFileSelection={toggleFileSelection}
     onNavigateDetail={(fileHash) => goto(`/files/${fileHash}`)}

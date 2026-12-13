@@ -7,6 +7,12 @@ on:
 permissions:
   contents: read
 
+env:
+  MAVEN_OPTS: >-
+    -Daether.connector.http.retryHandler.count=6
+    -Daether.connector.http.retryHandler.interval=2000
+    -Daether.connector.http.retryHandler.intervalMax=15000
+
 jobs:
   export-openapi:
     name: Export OpenAPI

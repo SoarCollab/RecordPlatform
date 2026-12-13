@@ -10,7 +10,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -59,9 +58,6 @@ public class DomainRecoveryListener {
     private ObjectProvider<RedissonClient> redissonClientProvider;
 
     private RedissonClient redissonClient;
-
-    @Value("${storage.degraded-write.recovery-lock-timeout-seconds:600}")
-    private long lockTimeoutSeconds = 600L;
 
     /**
      * 同步进行中标记，防止并发执行
@@ -167,7 +163,8 @@ public class DomainRecoveryListener {
             RLock lock = client.getLock(LOCK_KEY);
             boolean acquired = false;
             try {
-                acquired = lock.tryLock(0, lockTimeoutSeconds, TimeUnit.SECONDS);
+                // Omit explicit leaseTime so Redisson watchdog renews the lock while recovery runs
+                acquired = lock.tryLock(0, TimeUnit.SECONDS);
                 if (!acquired) {
                     log.debug("Domain recovery lock is held by another instance; skipping scheduled check");
                     return;

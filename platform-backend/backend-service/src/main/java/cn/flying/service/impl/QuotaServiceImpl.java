@@ -285,7 +285,7 @@ public class QuotaServiceImpl implements QuotaService {
      * 定时触发配额对账任务。
      */
     @Scheduled(cron = "${quota.reconcile.cron:0 0/30 * * * ?}")
-    @DistributedLock(key = "quota:reconcile", leaseTime = 1800)
+    @DistributedLock(key = "quota:reconcile", leaseTime = 3600)
     public void scheduleQuotaReconcile() {
         reconcileUsageSnapshots();
     }

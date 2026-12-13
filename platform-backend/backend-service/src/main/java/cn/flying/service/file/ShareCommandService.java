@@ -232,7 +232,7 @@ public class ShareCommandService {
         if (!userId.equals(fileShare.getUserId())) {
             throw new GeneralException(ResultEnum.PERMISSION_UNAUTHORIZED, "无权操作此分享");
         }
-        if (fileShare.getStatus() == FileShare.STATUS_CANCELLED) {
+        if (Objects.equals(fileShare.getStatus(), FileShare.STATUS_CANCELLED)) {
             throw new GeneralException(ResultEnum.FAIL, "分享已被取消");
         }
 

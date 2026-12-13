@@ -45,7 +45,9 @@ class BackendArchitectureTest {
             "cn.flying.service.manifest.backfill.ManifestReferenceSweepService.sweepDueMarks()",
             "cn.flying.service.sse.SseEmitterManager.sendHeartbeat()",
             "cn.flying.service.monitor.SagaMetricsScheduler.refreshMetrics()",
-            "cn.flying.service.monitor.StorageCapacityMetricsBinder.refreshStorageNodeMetrics()"
+            "cn.flying.service.monitor.StorageCapacityMetricsBinder.refreshStorageNodeMetrics()",
+            // Delegates locking directly to IntegrityCheckService#executeWithLock (canonical integrity-check-lock)
+            "cn.flying.service.integrity.IntegrityCheckScheduler.runScheduledCheck()"
     );
 
     @Test

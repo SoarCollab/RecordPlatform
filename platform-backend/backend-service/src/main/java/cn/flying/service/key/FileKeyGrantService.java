@@ -13,6 +13,7 @@ import cn.flying.dao.mapper.FileShareMapper;
 import cn.flying.dao.mapper.FriendFileShareMapper;
 import cn.flying.dao.vo.file.DownloadKeyGrantVO;
 import cn.flying.dao.vo.file.DownloadKeyMaterialVO;
+import cn.flying.service.sunset.LegacyPathTelemetry;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -223,7 +224,7 @@ public class FileKeyGrantService {
                                          FileKeyGrantEnvelopeBinding binding,
                                          Long actorId) {
         if (!isLegacyPlaintextAllowed()) {
-            recordLegacyPlaintextInvocation("blocked");
+            recordLegacyPlaintextInvocation(LegacyPathTelemetry.OUTCOME_DISABLED);
             metric("legacy", accessKind(binding), "disabled", "LEGACY_PROTOCOL_DISABLED");
             throw denied("LEGACY_PROTOCOL_DISABLED");
         }
@@ -231,20 +232,17 @@ public class FileKeyGrantService {
                         file, binding, actorId, "PLAINTEXT_V0_COMPATIBILITY")
                 .orElseThrow(() -> denied("KEY_NOT_AVAILABLE"));
         envelopeService.auditLegacyPlaintextDelivery(binding, actorId);
-        recordLegacyPlaintextInvocation("allowed");
+        recordLegacyPlaintextInvocation(LegacyPathTelemetry.OUTCOME_ALLOWED);
         metric("legacy", accessKind(binding), "success");
         return initialKey;
     }
 
     private void recordLegacyPlaintextInvocation(String outcome) {
-        if (meterRegistry != null) {
-            meterRegistry.counter(
-                    "record_platform_legacy_path_invocations_total",
-                    "path", "plaintext_v0_key_delivery",
-                    "operation", "deliverLegacyPlaintext",
-                    "outcome", outcome
-            ).increment();
-        }
+        LegacyPathTelemetry.record(
+                meterRegistry,
+                LegacyPathTelemetry.PATH_LEGACY_KEY_GRANT_PLAINTEXT_V0,
+                "deliverLegacyPlaintext",
+                outcome);
     }
 
     /**

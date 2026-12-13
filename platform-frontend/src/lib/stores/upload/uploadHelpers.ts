@@ -11,6 +11,7 @@ import {
   DIRECT_UPLOAD_CHECKSUM_ALGORITHM,
   DIRECT_UPLOAD_HASH_PREFIX,
   DIRECT_URL_EXPIRY_BUFFER_MS,
+  MAX_CONCURRENT_CHUNKS,
   RESULT_DATA_NONE_CODE,
   UPLOAD_SESSION_NOT_FOUND_CODE,
   type UploadTask,
@@ -29,7 +30,7 @@ export function calculateOptimalChunkSize(fileSize: number): number {
       return rule.chunkSize;
     }
   }
-  return CHUNK_CONFIG.MAX_SIZE;
+  return CHUNK_CONFIG.RULES[CHUNK_CONFIG.RULES.length - 1].chunkSize;
 }
 
 export function calculateChunks(
@@ -62,27 +63,39 @@ export async function calculateChunkHash(chunk: Blob): Promise<string> {
 }
 
 /**
- * Builds per-chunk metadata descriptors required to initiate a direct S3 upload session.
+ * Builds per-chunk metadata descriptors required to initiate a direct S3 upload session
+ * using bounded concurrent SHA-256 hashing while preserving chunk index ordering.
  */
 export async function buildDirectUploadParts(
   file: File,
   chunkSize: number,
   totalChunks: number,
 ): Promise<DirectUploadPartRequest[]> {
-  const parts: DirectUploadPartRequest[] = [];
-  for (let index = 0; index < totalChunks; index++) {
-    const start = index * chunkSize;
-    const end = Math.min(start + chunkSize, file.size);
-    const chunk = file.slice(start, end);
-    const hash = await calculateChunkHash(chunk);
-    parts.push({
-      index,
-      size: end - start,
-      plainHash: hash,
-      cipherHash: hash,
-      checksumAlgorithm: DIRECT_UPLOAD_CHECKSUM_ALGORITHM,
-    });
+  if (totalChunks <= 0) {
+    return [];
   }
+  const parts = new Array<DirectUploadPartRequest>(totalChunks);
+  let nextIndex = 0;
+  const workerCount = Math.min(MAX_CONCURRENT_CHUNKS, totalChunks);
+
+  const runWorker = async (): Promise<void> => {
+    while (nextIndex < totalChunks) {
+      const index = nextIndex++;
+      const start = index * chunkSize;
+      const end = Math.min(start + chunkSize, file.size);
+      const chunk = file.slice(start, end);
+      const hash = await calculateChunkHash(chunk);
+      parts[index] = {
+        index,
+        size: end - start,
+        plainHash: hash,
+        cipherHash: hash,
+        checksumAlgorithm: DIRECT_UPLOAD_CHECKSUM_ALGORITHM,
+      };
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
   return parts;
 }
 

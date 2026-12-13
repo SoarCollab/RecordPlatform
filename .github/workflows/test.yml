@@ -14,6 +14,12 @@ permissions:
   contents: read
   pull-requests: read
 
+env:
+  MAVEN_OPTS: >-
+    -Daether.connector.http.retryHandler.count=6
+    -Daether.connector.http.retryHandler.interval=2000
+    -Daether.connector.http.retryHandler.intervalMax=15000
+
 jobs:
   changes:
     name: Detect Changes
@@ -151,8 +157,8 @@ jobs:
 
           suite = ET.parse(report).getroot()
           tests = int(suite.attrib.get("tests", "0"))
-          if tests <= 0:
-              sys.exit(f"BackendArchitectureTest tests={tests}; expected > 0")
+          if tests != 6:
+              sys.exit(f"BackendArchitectureTest tests={tests}; expected 6")
           for name in ("skipped", "failures", "errors"):
               actual = int(suite.attrib.get(name, "-1"))
               if actual != 0:
@@ -766,8 +772,8 @@ jobs:
 
           suite = ET.parse(report).getroot()
           tests = int(suite.attrib.get("tests", "0"))
-          if tests <= 0:
-              sys.exit(f"StorageArchitectureTest tests={tests}; expected > 0")
+          if tests != 3:
+              sys.exit(f"StorageArchitectureTest tests={tests}; expected 3")
           for name in ("skipped", "failures", "errors"):
               actual = int(suite.attrib.get(name, "-1"))
               if actual != 0:

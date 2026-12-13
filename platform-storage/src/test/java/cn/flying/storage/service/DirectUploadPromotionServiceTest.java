@@ -151,6 +151,10 @@ class DirectUploadPromotionServiceTest {
                 "b".repeat(64),
                 1L
         );
+        CrossEndpointStreamer crossEndpointStreamer = new CrossEndpointStreamer(
+                storageProperties, operationIntentStore, meterRegistry);
+        SameEndpointCopier sameEndpointCopier = new SameEndpointCopier(
+                operationIntentStore, meterRegistry, crossEndpointStreamer);
         service = new DirectUploadPromotionService(
                 clientManager,
                 s3Monitor,
@@ -162,7 +166,9 @@ class DirectUploadPromotionServiceTest {
                 receiptStore,
                 operationIntentStore,
                 executor,
-                meterRegistry
+                meterRegistry,
+                crossEndpointStreamer,
+                sameEndpointCopier
         );
         lenient().when(storageProperties.getDirectUpload()).thenReturn(directUploadConfig);
         lenient().when(storageProperties.getEffectiveReplicationFactor()).thenReturn(1);
@@ -956,6 +962,10 @@ class DirectUploadPromotionServiceTest {
         ExecutorService caller = Executors.newSingleThreadExecutor();
         executor.shutdownNow();
         executor = new AfterExecuteTrackingExecutor(workerTerminated);
+        CrossEndpointStreamer crossEndpointStreamer = new CrossEndpointStreamer(
+                storageProperties, operationIntentStore, meterRegistry);
+        SameEndpointCopier sameEndpointCopier = new SameEndpointCopier(
+                operationIntentStore, meterRegistry, crossEndpointStreamer);
         service = new DirectUploadPromotionService(
                 clientManager,
                 s3Monitor,
@@ -967,7 +977,9 @@ class DirectUploadPromotionServiceTest {
                 receiptStore,
                 operationIntentStore,
                 executor,
-                meterRegistry
+                meterRegistry,
+                crossEndpointStreamer,
+                sameEndpointCopier
         );
         directUploadConfig.setTransferTimeoutSeconds(1);
         stubSourceStaging(content);
@@ -1997,7 +2009,7 @@ class DirectUploadPromotionServiceTest {
      * 读取共享截止调度器的待处理任务数，验证正常闭流会从延迟队列真实移除 abort 任务。
      */
     private int pendingDeadlineAbortTaskCount() throws ReflectiveOperationException {
-        Field schedulerField = DirectUploadPromotionService.class
+        Field schedulerField = CrossEndpointStreamer.class
                 .getDeclaredField("DEADLINE_ABORT_SCHEDULER");
         schedulerField.setAccessible(true);
         ScheduledThreadPoolExecutor scheduler =

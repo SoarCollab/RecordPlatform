@@ -25,6 +25,7 @@ import cn.flying.service.manifest.ChunkManifestService;
 import cn.flying.service.manifest.ChunkManifestView;
 import cn.flying.service.manifest.backfill.ManifestGovernanceStatusService;
 import cn.flying.service.remote.FileRemoteClient;
+import cn.flying.service.sunset.LegacyPathTelemetry;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.Resource;
@@ -33,6 +34,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -54,7 +56,7 @@ import java.util.Objects;
 public class ProofBundleServiceImpl implements ProofBundleService {
 
     public static final String METRIC_LEGACY_PATH_INVOCATIONS =
-            "record_platform_legacy_path_invocations_total";
+            LegacyPathTelemetry.METRIC_NAME;
 
     private static final String BUNDLE_TYPE = "RECORD_PLATFORM_MERKLE_FILE_PROOF";
     private static final String BUNDLE_VERSION = "1.0";
@@ -73,18 +75,40 @@ public class ProofBundleServiceImpl implements ProofBundleService {
     private final AttestationBatchPersistenceService attestationBatchPersistenceService;
 
     @Value("${proof.legacy-bundle-v1-1.enabled:true}")
-    private boolean legacyBundleV11Enabled = true;
+    private volatile boolean legacyBundleV11Enabled = true;
+
+    private volatile Boolean legacyBundleV11Override;
+
+    @Resource
+    private ObjectProvider<Environment> environmentProvider;
 
     @Resource
     private ObjectProvider<MeterRegistry> meterRegistryProvider;
 
-    private MeterRegistry directMeterRegistry;
+    private volatile MeterRegistry directMeterRegistry;
 
     /**
-     * Enables or disables legacy unsigned proof-bundle v1.1 generation at runtime.
+     * Enables or disables legacy unsigned proof-bundle v1.1 generation via runtime/test hooks.
      */
     public void setLegacyBundleV11Enabled(boolean legacyBundleV11Enabled) {
         this.legacyBundleV11Enabled = legacyBundleV11Enabled;
+        this.legacyBundleV11Override = legacyBundleV11Enabled;
+    }
+
+    /**
+     * Returns whether legacy unsigned proof-bundle v1.1 generation is enabled,
+     * resolving live Nacos/Spring {@link Environment} updates dynamically when present.
+     */
+    public boolean isLegacyBundleV11Enabled() {
+        Boolean override = this.legacyBundleV11Override;
+        if (override != null) {
+            return override;
+        }
+        Environment env = environmentProvider != null ? environmentProvider.getIfAvailable() : null;
+        if (env != null) {
+            return env.getProperty("proof.legacy-bundle-v1-1.enabled", Boolean.class, legacyBundleV11Enabled);
+        }
+        return legacyBundleV11Enabled;
     }
 
     /**
@@ -466,31 +490,25 @@ public class ProofBundleServiceImpl implements ProofBundleService {
      * Enforces the legacy proof-bundle v1.1 runtime sunset switch and records metric outcomes.
      */
     private void ensureLegacyBundleEnabled(String operation) {
-        if (!legacyBundleV11Enabled) {
-            recordLegacyBundleInvocation(operation, "blocked");
+        if (!isLegacyBundleV11Enabled()) {
+            recordLegacyBundleInvocation(operation, LegacyPathTelemetry.OUTCOME_DISABLED);
             throw new GeneralException(
-                    ResultEnum.PARAM_IS_INVALID,
+                    ResultEnum.FILE_ACCEPT_NOT_SUPPORT,
                     "未签名证明包 v1.1 已停用，请使用签名版 ZIP 证明包 (.zip)");
         }
-        recordLegacyBundleInvocation(operation, "allowed");
+        recordLegacyBundleInvocation(operation, LegacyPathTelemetry.OUTCOME_ALLOWED);
     }
 
     /**
      * Records invocation metrics for legacy proof-bundle v1.1 exports when a MeterRegistry is available.
      */
     private void recordLegacyBundleInvocation(String operation, String outcome) {
-        MeterRegistry registry = directMeterRegistry;
-        if (registry == null && meterRegistryProvider != null) {
-            registry = meterRegistryProvider.getIfAvailable();
-        }
-        if (registry != null) {
-            registry.counter(
-                    METRIC_LEGACY_PATH_INVOCATIONS,
-                    "path", "proof_bundle_v1_1",
-                    "operation", operation,
-                    "outcome", outcome
-            ).increment();
-        }
+        LegacyPathTelemetry.record(
+                directMeterRegistry,
+                meterRegistryProvider,
+                LegacyPathTelemetry.PATH_LEGACY_PROOF_BUNDLE_V1_1,
+                operation,
+                outcome);
     }
 
     /**

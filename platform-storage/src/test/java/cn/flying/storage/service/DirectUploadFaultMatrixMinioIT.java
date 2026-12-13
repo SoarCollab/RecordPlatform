@@ -623,6 +623,10 @@ class DirectUploadFaultMatrixMinioIT {
      * 构建使用真实 S3 客户端和受控 lifecycle 依赖的生产提升服务。
      */
     private DirectUploadPromotionService service() {
+        CrossEndpointStreamer crossEndpointStreamer = new CrossEndpointStreamer(
+                storageProperties, operationIntentStore, meterRegistry);
+        SameEndpointCopier sameEndpointCopier = new SameEndpointCopier(
+                operationIntentStore, meterRegistry, crossEndpointStreamer);
         return new DirectUploadPromotionService(
                 clientManager,
                 s3Monitor,
@@ -634,7 +638,9 @@ class DirectUploadFaultMatrixMinioIT {
                 receiptStore,
                 operationIntentStore,
                 executor,
-                meterRegistry
+                meterRegistry,
+                crossEndpointStreamer,
+                sameEndpointCopier
         );
     }
 

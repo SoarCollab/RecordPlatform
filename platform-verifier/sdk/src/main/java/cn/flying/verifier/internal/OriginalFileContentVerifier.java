@@ -21,7 +21,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import static cn.flying.verifier.internal.ProofValidationSupport.containsControlCharacter;
 import static cn.flying.verifier.internal.ProofValidationSupport.hasBoundedText;
 import static cn.flying.verifier.internal.ProofValidationSupport.orEmpty;
 
@@ -61,7 +60,7 @@ public final class OriginalFileContentVerifier {
     ) {
         SignedProofBundleModel.ChunkManifestEvidence chunk = evidence.chunkManifest();
         SignedProofBundleModel.Manifest manifest = evidence.manifest();
-        if (chunk == null) {
+        if (chunk == null || manifest == null) {
             checks.fail("chunks.contract", "content", VerificationCode.CHUNK_MANIFEST_INVALID,
                     "Chunk evidence schema, hashes, order, count, or total size is invalid");
             return false;
@@ -96,7 +95,6 @@ public final class OriginalFileContentVerifier {
                             && ProofHashes.PREFIXED_SHA256.matcher(orEmpty(item.plainHash())).matches()
                             && ProofHashes.PREFIXED_SHA256.matcher(orEmpty(item.cipherHash())).matches()
                             && hasBoundedText(item.objectPath(), 2048)
-                            && !containsControlCharacter(item.objectPath())
                             && ProofHashes.HASH_ALGORITHM.equals(item.checksumAlgorithm());
                     if (!valid) {
                         break;
@@ -136,9 +134,6 @@ public final class OriginalFileContentVerifier {
             return;
         }
         SignedProofBundleModel.ChunkManifestEvidence chunk = evidence.chunkManifest();
-        if (chunk.chunks() == null || chunk.chunks().isEmpty()) {
-            return;
-        }
         Set<OpenOption> options = Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
         try (SeekableByteChannel channel = Files.newByteChannel(originalFile, options);
              InputStream input = Channels.newInputStream(channel)) {

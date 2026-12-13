@@ -496,7 +496,7 @@ public class FileFinalizationClaimSupport {
             List<java.io.File> fileList,
             List<String> fileHashList
     ) {
-        if (fileHashList == null || fileList.size() != fileHashList.size()) {
+        if (fileList == null || fileHashList == null || fileList.size() != fileHashList.size()) {
             throw new GeneralException(ResultEnum.FILE_UPLOAD_ERROR, "文件分片与哈希数量不一致");
         }
         List<String> components = new ArrayList<>();

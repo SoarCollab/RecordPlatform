@@ -229,6 +229,10 @@ class DirectUploadLoadSmokeIT {
                 redisTemplate, JsonMapper.builder().build(), storageProperties);
         promotionExecutor = Executors.newFixedThreadPool(CONCURRENCY);
         meterRegistry = new SimpleMeterRegistry();
+        CrossEndpointStreamer crossEndpointStreamer = new CrossEndpointStreamer(
+                storageProperties, operationIntentStore, meterRegistry);
+        SameEndpointCopier sameEndpointCopier = new SameEndpointCopier(
+                operationIntentStore, meterRegistry, crossEndpointStreamer);
         promotionService = new DirectUploadPromotionService(
                 clientManager,
                 s3Monitor,
@@ -240,7 +244,9 @@ class DirectUploadLoadSmokeIT {
                 receiptStore,
                 operationIntentStore,
                 promotionExecutor,
-                meterRegistry
+                meterRegistry,
+                crossEndpointStreamer,
+                sameEndpointCopier
         );
     }
 

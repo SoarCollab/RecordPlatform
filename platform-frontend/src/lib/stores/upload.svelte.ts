@@ -218,7 +218,11 @@ async function startUpload(id: string): Promise<void> {
     poller.startProgressPolling(id, true);
     uploadedChunkSets.set(id, new Set());
 
-    await uploadDirectParts(getTask(id)!, storeContext);
+    const activeDirectTask = getTask(id);
+    if (!activeDirectTask || activeDirectTask.status !== "uploading") {
+      return;
+    }
+    await uploadDirectParts(activeDirectTask, storeContext);
 
     const finalTask = getTask(id);
     if (finalTask?.status === "uploading") {
@@ -284,10 +288,14 @@ async function resumeUpload(id: string): Promise<void> {
 
     updateTask(id, { status: "uploading", error: null });
     poller.startProgressPolling(id, true);
-    if (task.directUpload) {
-      await uploadDirectParts(getTask(id)!, storeContext);
+    const resumedTask = getTask(id);
+    if (!resumedTask || resumedTask.status !== "uploading") {
+      return;
+    }
+    if (resumedTask.directUpload) {
+      await uploadDirectParts(resumedTask, storeContext);
     } else {
-      await uploadChunks(getTask(id)!, storeContext);
+      await uploadChunks(resumedTask, storeContext);
     }
 
     const finalTask = getTask(id);

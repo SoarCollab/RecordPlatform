@@ -87,6 +87,8 @@ public class UploadSessionSupport {
     public static final String CHUNK_PROCESSING_LOCK_KEY_PREFIX =
             "distributed:lock:upload:process:chunk:";
     public static final long ASYNC_FINALIZATION_LOCK_WAIT_SECONDS = 5L;
+    public static final int MAX_ASYNC_FINALIZATION_LOCK_ATTEMPTS = 6;
+    public static final long ASYNC_FINALIZATION_LOCK_RETRY_BACKOFF_MILLIS = 50L;
     public static final long PREPARED_FILE_FINALIZATION_LOCK_WAIT_SECONDS = 5L;
     public static final String QUOTA_COMPLETE_LOCK_KEY_PREFIX =
             "distributed:lock:upload:quota:complete:tenant:";
@@ -593,7 +595,7 @@ public class UploadSessionSupport {
     }
 
     /**
-     * Waits for the session finalization lock in async chunk-processing workers.
+     * Waits for the session finalization lock in async chunk-processing workers within a bounded attempt budget.
      */
     public RLock acquireAsyncChunkFinalizationLock(String clientId, int chunkNumber) {
         RLock lock;
@@ -602,9 +604,17 @@ public class UploadSessionSupport {
             if (lock == null) {
                 throw new IllegalStateException("上传会话 finalizer 锁不存在");
             }
+            int attempt = 0;
             while (!lock.tryLock(ASYNC_FINALIZATION_LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                log.info("异步分片等待会话 finalizer 锁: clientId={}, chunk={}",
-                        clientId, chunkNumber);
+                attempt++;
+                log.info("异步分片等待会话 finalizer 锁 ({}/{}): clientId={}, chunk={}",
+                        attempt, MAX_ASYNC_FINALIZATION_LOCK_ATTEMPTS, clientId, chunkNumber);
+                if (attempt >= MAX_ASYNC_FINALIZATION_LOCK_ATTEMPTS) {
+                    throw new RetryableException(
+                            ResultEnum.SERVICE_UNAVAILABLE,
+                            Map.of("reason", "async chunk finalization lock timeout"));
+                }
+                Thread.sleep(ASYNC_FINALIZATION_LOCK_RETRY_BACKOFF_MILLIS);
             }
             return lock;
         } catch (InterruptedException interruptedError) {
@@ -612,6 +622,8 @@ public class UploadSessionSupport {
             throw new RetryableException(
                     ResultEnum.SERVICE_UNAVAILABLE,
                     Map.of("reason", "async chunk finalization lock wait was interrupted"));
+        } catch (RetryableException retryableError) {
+            throw retryableError;
         } catch (RuntimeException lockError) {
             throw new RetryableException(
                     ResultEnum.SERVICE_UNAVAILABLE,

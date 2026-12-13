@@ -20,6 +20,7 @@ import cn.flying.service.encryption.EncryptionProperties;
 import cn.flying.service.encryption.EncryptionStrategyFactory;
 import cn.flying.service.encryption.FramedAeadCrypto;
 import cn.flying.service.encryption.FramedAeadWriter;
+import cn.flying.service.sunset.LegacyPathTelemetry;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.Resource;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,7 @@ import org.redisson.api.RLock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -76,7 +78,7 @@ import java.util.concurrent.Executor;
 public class LegacyChunkUploadService {
 
     public static final String METRIC_LEGACY_PATH_INVOCATIONS =
-            "record_platform_legacy_path_invocations_total";
+            LegacyPathTelemetry.METRIC_NAME;
 
     private final FileUploadRedisStateManager redisStateManager;
     private final EncryptionStrategyFactory encryptionStrategyFactory;
@@ -86,24 +88,39 @@ public class LegacyChunkUploadService {
     private final UploadCleanupRecoveryService cleanupRecoveryService;
 
     @Value("${upload.legacy-proxy.enabled:true}")
-    private boolean legacyProxyEnabled = true;
+    private volatile boolean legacyProxyEnabled = true;
+
+    private volatile Boolean legacyProxyOverride;
+
+    @Resource
+    private ObjectProvider<Environment> environmentProvider;
 
     @Resource
     private ObjectProvider<MeterRegistry> meterRegistryProvider;
 
-    private MeterRegistry directMeterRegistry;
+    private volatile MeterRegistry directMeterRegistry;
 
     /**
-     * Enables or disables legacy backend-proxied chunk upload mutations at runtime.
+     * Enables or disables legacy backend-proxied chunk upload session creation via runtime/test hooks.
      */
     public void setLegacyProxyEnabled(boolean legacyProxyEnabled) {
         this.legacyProxyEnabled = legacyProxyEnabled;
+        this.legacyProxyOverride = legacyProxyEnabled;
     }
 
     /**
-     * Returns whether legacy backend-proxied chunk upload is enabled.
+     * Returns whether legacy backend-proxied chunk upload session creation is enabled,
+     * resolving live Nacos/Spring {@link Environment} updates dynamically when present.
      */
     public boolean isLegacyProxyEnabled() {
+        Boolean override = this.legacyProxyOverride;
+        if (override != null) {
+            return override;
+        }
+        Environment env = environmentProvider != null ? environmentProvider.getIfAvailable() : null;
+        if (env != null) {
+            return env.getProperty("upload.legacy-proxy.enabled", Boolean.class, legacyProxyEnabled);
+        }
         return legacyProxyEnabled;
     }
 
@@ -246,7 +263,7 @@ public class LegacyChunkUploadService {
             MultipartFile file,
             Executor fileProcessingExecutor
     ) {
-        ensureLegacyProxyEnabled("uploadChunk");
+        recordLegacyInvocation("uploadChunk", LegacyPathTelemetry.OUTCOME_ALLOWED);
         RLock finalizationLock = support.acquireUploadFinalizationLock(clientId);
         try {
             uploadChunkWithFinalizationLock(userId, clientId, chunkNumber, file, fileProcessingExecutor);
@@ -259,7 +276,7 @@ public class LegacyChunkUploadService {
      * Returns progress information for a legacy proxy upload session.
      */
     public ProgressVO getUploadProgress(Long userId, String clientId) {
-        recordLegacyInvocation("getUploadProgress", "allowed");
+        recordLegacyInvocation("getUploadProgress", LegacyPathTelemetry.OUTCOME_ALLOWED);
         FileUploadState state = redisStateManager.getState(clientId);
         if (state == null) {
             throw new GeneralException(ResultEnum.UPLOAD_SESSION_NOT_FOUND);
@@ -303,7 +320,7 @@ public class LegacyChunkUploadService {
      * Cancels a legacy proxy upload session and cleans up temporary resources.
      */
     public boolean cancelUpload(Long userId, String clientId) {
-        recordLegacyInvocation("cancelUpload", "allowed");
+        recordLegacyInvocation("cancelUpload", LegacyPathTelemetry.OUTCOME_ALLOWED);
         String suid = UidEncoder.encodeUid(String.valueOf(userId));
         log.info("收到取消上传请求: 客户端ID={}", clientId);
         FileUploadState state = redisStateManager.getState(clientId);
@@ -324,7 +341,7 @@ public class LegacyChunkUploadService {
             ApplicationEventPublisher eventPublisher,
             Object eventSource
     ) {
-        ensureLegacyProxyEnabled("completeUpload");
+        recordLegacyInvocation("completeUpload", LegacyPathTelemetry.OUTCOME_ALLOWED);
         String suid = UidEncoder.encodeUid(String.valueOf(userId));
 
         FileUploadState state = redisStateManager.getState(clientId);
@@ -352,7 +369,7 @@ public class LegacyChunkUploadService {
      * Pauses a legacy proxy upload session.
      */
     public void pauseUpload(Long userId, String clientId) {
-        ensureLegacyProxyEnabled("pauseUpload");
+        recordLegacyInvocation("pauseUpload", LegacyPathTelemetry.OUTCOME_ALLOWED);
         FileUploadState expectedState = redisStateManager.getState(clientId);
         if (expectedState == null) {
             throw new GeneralException(ResultEnum.UPLOAD_SESSION_NOT_FOUND);
@@ -388,7 +405,7 @@ public class LegacyChunkUploadService {
      * Resumes a paused legacy proxy upload session.
      */
     public ResumeUploadVO resumeUpload(Long userId, String clientId) {
-        ensureLegacyProxyEnabled("resumeUpload");
+        recordLegacyInvocation("resumeUpload", LegacyPathTelemetry.OUTCOME_ALLOWED);
         FileUploadState state = redisStateManager.getState(clientId);
         if (state == null) {
             throw new GeneralException(ResultEnum.UPLOAD_SESSION_NOT_FOUND);
@@ -410,7 +427,7 @@ public class LegacyChunkUploadService {
      * Returns detailed upload status for a legacy proxy upload session.
      */
     public FileUploadStatusVO checkFileStatus(Long userId, String clientId) {
-        recordLegacyInvocation("checkFileStatus", "allowed");
+        recordLegacyInvocation("checkFileStatus", LegacyPathTelemetry.OUTCOME_ALLOWED);
         FileUploadState state = redisStateManager.getState(clientId);
         if (state == null) {
             throw new GeneralException(ResultEnum.UPLOAD_SESSION_NOT_FOUND);
@@ -456,6 +473,9 @@ public class LegacyChunkUploadService {
                 ? UploadSessionSupport.FRAMED_WRITER_FORMAT
                 : configuredFormat.trim().toLowerCase(Locale.ROOT);
         if (UploadSessionSupport.FRAMED_WRITER_FORMAT.equals(format)) {
+            if (encryptionProperties == null) {
+                throw new GeneralException(ResultEnum.FILE_UPLOAD_ERROR, "加密配置属性不能为空");
+            }
             int framePlainSize = encryptionProperties.getFramePlainSize();
             if (framePlainSize < cn.flying.service.manifest.ChunkManifestEncryption.MIN_FRAME_PLAIN_SIZE
                     || framePlainSize > cn.flying.service.manifest.ChunkManifestEncryption.MAX_FRAME_PLAIN_SIZE) {
@@ -576,7 +596,6 @@ public class LegacyChunkUploadService {
      * Processes one uploaded chunk inside session-state and per-chunk Redisson locks.
      */
     public void processChunkWithSessionAndChunkLocks(
-            String suid,
             FileUploadState expectedState,
             FileUploadState latestState,
             int chunkNumber,
@@ -796,28 +815,22 @@ public class LegacyChunkUploadService {
     }
 
     private void ensureLegacyProxyEnabled(String operation) {
-        if (!legacyProxyEnabled) {
-            recordLegacyInvocation(operation, "blocked");
+        if (!isLegacyProxyEnabled()) {
+            recordLegacyInvocation(operation, LegacyPathTelemetry.OUTCOME_DISABLED);
             throw new GeneralException(
                     ResultEnum.FILE_UPLOAD_ERROR,
                     "后端代理分片上传已停用，请使用直传接口");
         }
-        recordLegacyInvocation(operation, "allowed");
+        recordLegacyInvocation(operation, LegacyPathTelemetry.OUTCOME_ALLOWED);
     }
 
     private void recordLegacyInvocation(String operation, String outcome) {
-        MeterRegistry registry = directMeterRegistry;
-        if (registry == null && meterRegistryProvider != null) {
-            registry = meterRegistryProvider.getIfAvailable();
-        }
-        if (registry != null) {
-            registry.counter(
-                    METRIC_LEGACY_PATH_INVOCATIONS,
-                    "path", "proxy_chunk_upload",
-                    "operation", operation,
-                    "outcome", outcome
-            ).increment();
-        }
+        LegacyPathTelemetry.record(
+                directMeterRegistry,
+                meterRegistryProvider,
+                LegacyPathTelemetry.PATH_LEGACY_CHUNK_PROXY_UPLOAD,
+                operation,
+                outcome);
     }
 
     private void uploadChunkWithFinalizationLock(
@@ -1163,7 +1176,6 @@ public class LegacyChunkUploadService {
                 chunkLock = support.acquireChunkProcessingLock(clientId, chunkNumber);
                 redisStateManager.executeWithSessionStateLock(clientId, latestState -> {
                     processChunkWithSessionAndChunkLocks(
-                            suid,
                             state,
                             latestState,
                             chunkNumber,

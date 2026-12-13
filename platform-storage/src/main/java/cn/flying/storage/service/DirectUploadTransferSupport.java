@@ -21,6 +21,8 @@ final class DirectUploadTransferSupport {
     static final String METADATA_CIPHER_HASH = "cipher-hash";
     static final String CHECKSUM_ALGORITHM_SHA256 = "SHA-256";
     static final String HASH_PREFIX_SHA256 = "sha256:";
+    static final int MAX_DIRECT_UPLOAD_ETAG_LENGTH = 255;
+    static final String STAGING_PREFIX = "staging/direct-upload";
 
     private DirectUploadTransferSupport() {
     }

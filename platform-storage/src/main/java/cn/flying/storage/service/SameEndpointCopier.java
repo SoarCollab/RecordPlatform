@@ -1,7 +1,6 @@
 package cn.flying.storage.service;
 
 import cn.flying.storage.config.NodeConfig;
-import cn.flying.storage.config.StorageProperties;
 import cn.flying.storage.core.S3ClientManager.TopologyLease;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Component;
@@ -20,19 +19,16 @@ import java.util.Locale;
 @Component
 public class SameEndpointCopier {
 
-    private final StorageProperties storageProperties;
     private final DirectUploadOperationIntentStore operationIntentStore;
     private final MeterRegistry meterRegistry;
     private final CrossEndpointStreamer crossEndpointStreamer;
 
     /** Creates the conditional same-endpoint copy collaborator. */
     public SameEndpointCopier(
-            StorageProperties storageProperties,
             DirectUploadOperationIntentStore operationIntentStore,
             MeterRegistry meterRegistry,
             CrossEndpointStreamer crossEndpointStreamer
     ) {
-        this.storageProperties = storageProperties;
         this.operationIntentStore = operationIntentStore;
         this.meterRegistry = meterRegistry;
         this.crossEndpointStreamer = crossEndpointStreamer;

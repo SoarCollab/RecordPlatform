@@ -205,7 +205,7 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
 
     @Override
     @Scheduled(fixedRate = 60000)
-    @DistributedLock(key = "announcement:publish-scheduled", leaseTime = 55)
+    @DistributedLock(key = "announcement:publish-scheduled", leaseTime = 600)
     public void processScheduledAnnouncements() {
         Date now = new Date();
         tenantMapper.selectActiveTenantIds().forEach(tenantId -> {
@@ -239,7 +239,7 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
 
     @Override
     @Scheduled(fixedRate = 300000)
-    @DistributedLock(key = "announcement:expire", leaseTime = 240)
+    @DistributedLock(key = "announcement:expire", leaseTime = 600)
     public void processExpiredAnnouncements() {
         Date now = new Date();
         tenantMapper.selectActiveTenantIds().forEach(tenantId -> {

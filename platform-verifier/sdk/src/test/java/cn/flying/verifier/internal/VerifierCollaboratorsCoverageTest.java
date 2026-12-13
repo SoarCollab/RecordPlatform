@@ -635,5 +635,38 @@ class VerifierCollaboratorsCoverageTest {
         merkleVerifier.verifyOnlineStatusAndChain(base, mismatchCtx, mismatchChecks,
                 new VerificationSummaryBuilder(), now);
         assertThat(mismatchChecks.checks()).anyMatch(c -> c.status() != VerificationCheckStatus.PASS);
+
+        // Missing chunkManifest / merkleProof / chainReceipt / manifest null guards
+        ParsedProofEvidence missingAll = new ParsedProofEvidence(null, null, null, null, null, new byte[]{1, 2, 3});
+        byte[] copy = missingAll.fileHashBytes();
+        copy[0] = 99;
+        assertThat(missingAll.fileHashBytes()).containsExactly(1, 2, 3);
+        ParsedProofEvidence equalCopy = new ParsedProofEvidence(null, null, null, null, null, new byte[]{1, 2, 3});
+        assertThat(missingAll).isEqualTo(equalCopy).hasSameHashCodeAs(equalCopy);
+
+        VerificationAccumulator missingMerkleChecks = new VerificationAccumulator();
+        merkleVerifier.verifyLocal(missingAll, VerificationLimits.defaults(),
+                missingMerkleChecks, new VerificationSummaryBuilder(), now);
+        assertThat(missingMerkleChecks.checks()).anyMatch(c -> c.code() == VerificationCode.MERKLE_PROOF_INVALID);
+        assertThat(missingMerkleChecks.checks()).anyMatch(c -> c.code() == VerificationCode.CHAIN_RECEIPT_INVALID);
+
+        // Missing chainReceipt in verifyOnlineStatusAndChain marks live-root indeterminate cleanly
+        VerificationContext liveCtx = new VerificationContext(
+                VerificationLimits.defaults(), null,
+                id -> Resolution.notFound("missing"), query -> Resolution.notFound("missing"), null);
+        VerificationAccumulator noReceiptLiveChecks = new VerificationAccumulator();
+        merkleVerifier.verifyOnlineStatusAndChain(
+                new ParsedProofEvidence(base.manifest(), base.chunkManifest(), base.merkleProof(), null, base.policy(), new byte[0]),
+                liveCtx, noReceiptLiveChecks, new VerificationSummaryBuilder(), now);
+        assertThat(noReceiptLiveChecks.checks()).anyMatch(c -> c.code() == VerificationCode.LIVE_CHAIN_UNKNOWN);
+
+        // Missing manifest in Ed25519JwsSignatureVerifier and OriginalFileContentVerifier
+        assertThat(new Ed25519JwsSignatureVerifier(canonicalJson).verify(
+                missingAll, nonCanonicalArchive, VerificationContext.offline(),
+                new VerificationAccumulator(), new VerificationSummaryBuilder())).isFalse();
+        VerificationAccumulator nullManifestContentChecks = new VerificationAccumulator();
+        new OriginalFileContentVerifier().verify(tempDir.resolve("missing.txt"), missingAll,
+                VerificationLimits.defaults(), nullManifestContentChecks, new VerificationSummaryBuilder());
+        assertThat(nullManifestContentChecks.checks()).anyMatch(c -> c.code() == VerificationCode.CHUNK_MANIFEST_INVALID);
     }
 }

@@ -7,11 +7,20 @@ import cn.flying.dao.vo.file.StartUploadVO;
 import cn.flying.service.FileService;
 import cn.flying.service.QuotaService;
 import cn.flying.service.assistant.FileUploadRedisStateManager;
+import cn.flying.service.encryption.EncryptionProperties;
 import cn.flying.service.encryption.EncryptionStrategyFactory;
+import cn.flying.service.encryption.FramedAeadWriter;
+import cn.flying.service.manifest.ChunkManifestService;
+import cn.flying.service.manifest.FramedManifestFinalizationService;
+import cn.flying.service.remote.FileRemoteClient;
+import cn.flying.service.upload.DirectUploadFinalizationService;
+import cn.flying.service.upload.DirectUploadSessionService;
+import cn.flying.service.upload.LegacyChunkUploadService;
+import cn.flying.service.upload.UploadCleanupRecoveryService;
+import cn.flying.service.upload.UploadSessionSupport;
 import cn.flying.test.builders.FileUploadStateTestBuilder;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -56,7 +65,6 @@ class FileUploadServiceConcurrencyTest {
     @Mock
     private RLock finalizationLock;
 
-    @InjectMocks
     private FileUploadServiceImpl fileUploadService;
 
     private static MockedStatic<UidEncoder> uidEncoderMock;
@@ -81,9 +89,31 @@ class FileUploadServiceConcurrencyTest {
     @BeforeEach
     void setUp() {
         FileUploadStateTestBuilder.resetClientIdCounter();
-        ReflectionTestUtils.setField(fileUploadService, "eventPublisher", eventPublisher);
+        UploadSessionSupport support = new UploadSessionSupport(
+                redisStateManager, fileService, quotaService, redissonClient,
+                mock(FileRemoteClient.class), mock(FramedManifestFinalizationService.class));
+        DirectUploadFinalizationService finalizationService = new DirectUploadFinalizationService(
+                redisStateManager, fileService, quotaService, mock(FileRemoteClient.class),
+                mock(ChunkManifestService.class), support);
+        UploadCleanupRecoveryService cleanupService = new UploadCleanupRecoveryService(
+                redisStateManager, fileService, support, finalizationService);
+        DirectUploadSessionService directSessionService = new DirectUploadSessionService(
+                redisStateManager, mock(FileRemoteClient.class), support, cleanupService);
+        LegacyChunkUploadService legacyService = new LegacyChunkUploadService(
+                redisStateManager, encryptionStrategyFactory, mock(FramedAeadWriter.class),
+                support, finalizationService, cleanupService);
+        EncryptionProperties encryptionProperties = mock(EncryptionProperties.class);
+        lenient().when(encryptionProperties.getWriterFormat()).thenReturn("v1");
         // 让异步分片处理在测试中同步执行，避免线程池/时序不稳定
-        ReflectionTestUtils.setField(fileUploadService, "fileProcessingExecutor", (java.util.concurrent.Executor) Runnable::run);
+        fileUploadService = new FileUploadServiceImpl(
+                (Executor) Runnable::run,
+                eventPublisher,
+                encryptionProperties,
+                support,
+                directSessionService,
+                finalizationService,
+                cleanupService,
+                legacyService);
         when(redissonClient.getLock(startsWith("distributed:lock:upload:finalize:session:")))
                 .thenReturn(finalizationLock);
         when(finalizationLock.tryLock()).thenReturn(true);

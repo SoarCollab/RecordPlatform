@@ -44,10 +44,6 @@ public class DirectUploadOrchestrator {
     private static final Logger log = LoggerFactory.getLogger(DirectUploadOrchestrator.class);
     private static final int EXPIRY_HOURS = 24;
     private static final int MAX_DIRECT_UPLOAD_PARTS = 10_000;
-    private static final int MAX_DIRECT_UPLOAD_ETAG_LENGTH = 255;
-    private static final String CHECKSUM_ALGORITHM_SHA256 = "SHA-256";
-    private static final String HASH_PREFIX_SHA256 = "sha256:";
-    private static final String STAGING_PREFIX = "staging/direct-upload";
 
     private final S3ClientManager clientManager;
     private final S3Monitor s3Monitor;
@@ -55,7 +51,7 @@ public class DirectUploadOrchestrator {
     private final FaultDomainManager faultDomainManager;
     private final DirectUploadPromotionService directUploadPromotionService;
     private final DirectUploadStagingTracker directUploadStagingTracker;
-    private final StorageBucketSupport bucketSupport = new StorageBucketSupport();
+    private final StorageBucketSupport bucketSupport;
 
     /** Creates the direct-upload orchestrator. */
     public DirectUploadOrchestrator(
@@ -64,7 +60,8 @@ public class DirectUploadOrchestrator {
             StorageProperties storageProperties,
             FaultDomainManager faultDomainManager,
             DirectUploadPromotionService directUploadPromotionService,
-            DirectUploadStagingTracker directUploadStagingTracker
+            DirectUploadStagingTracker directUploadStagingTracker,
+            StorageBucketSupport bucketSupport
     ) {
         this.clientManager = clientManager;
         this.s3Monitor = s3Monitor;
@@ -72,6 +69,7 @@ public class DirectUploadOrchestrator {
         this.faultDomainManager = faultDomainManager;
         this.directUploadPromotionService = directUploadPromotionService;
         this.directUploadStagingTracker = directUploadStagingTracker;
+        this.bucketSupport = bucketSupport;
     }
 
     /** Validates the direct-upload session plan and issues presigned PUT URLs for staging parts. */
@@ -338,7 +336,8 @@ public class DirectUploadOrchestrator {
     }
 
     private String buildDirectUploadStagingObjectName(Long tenantId, String sessionId, int partIndex) {
-        return "tenant/" + tenantId + "/" + STAGING_PREFIX + "/" + sessionId + "/part-" + partIndex;
+        return "tenant/" + tenantId + "/" + DirectUploadTransferSupport.STAGING_PREFIX
+                + "/" + sessionId + "/part-" + partIndex;
     }
 
     private String buildDirectUploadFinalObjectName(Long tenantId, String cipherHash) {
@@ -412,7 +411,7 @@ public class DirectUploadOrchestrator {
                 && isSha256Hash(part.objectName())
                 && isSha256Hash(part.plainHash())
                 && isSha256Hash(part.cipherHash())
-                && CHECKSUM_ALGORITHM_SHA256.equals(part.checksumAlgorithm())
+                && DirectUploadTransferSupport.CHECKSUM_ALGORITHM_SHA256.equals(part.checksumAlgorithm())
                 && normalizeHash(part.objectName()).equals(normalizeHash(part.cipherHash()))
                 && normalizeHash(part.plainHash()).equals(normalizeHash(part.cipherHash()));
     }
@@ -433,14 +432,14 @@ public class DirectUploadOrchestrator {
                 && !part.storagePath().isBlank()
                 && isSha256Hash(part.plainHash())
                 && isSha256Hash(part.cipherHash())
-                && CHECKSUM_ALGORITHM_SHA256.equals(part.checksumAlgorithm())
+                && DirectUploadTransferSupport.CHECKSUM_ALGORITHM_SHA256.equals(part.checksumAlgorithm())
                 && normalizeHash(part.plainHash()).equals(normalizeHash(part.cipherHash()))
                 && part.size() <= storageProperties.getDirectUpload().getEffectiveMaxPartSizeBytes()
                 && (!requireEtag || isSafeDirectUploadEtag(part.eTag()));
     }
 
     private boolean isSafeDirectUploadEtag(String eTag) {
-        if (eTag == null || eTag.length() < 1 || eTag.length() > MAX_DIRECT_UPLOAD_ETAG_LENGTH) {
+        if (eTag == null || eTag.length() < 1 || eTag.length() > DirectUploadTransferSupport.MAX_DIRECT_UPLOAD_ETAG_LENGTH) {
             return false;
         }
         for (int index = 0; index < eTag.length(); index++) {
@@ -564,10 +563,10 @@ public class DirectUploadOrchestrator {
 
     private boolean isSha256Hash(String value) {
         String normalized = normalizeHash(value);
-        if (!normalized.equals(value) || !normalized.startsWith(HASH_PREFIX_SHA256)) {
+        if (!normalized.equals(value) || !normalized.startsWith(DirectUploadTransferSupport.HASH_PREFIX_SHA256)) {
             return false;
         }
-        String hex = normalized.substring(HASH_PREFIX_SHA256.length());
+        String hex = normalized.substring(DirectUploadTransferSupport.HASH_PREFIX_SHA256.length());
         if (hex.length() != 64) {
             return false;
         }

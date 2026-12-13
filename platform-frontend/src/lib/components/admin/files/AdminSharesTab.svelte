@@ -1,14 +1,18 @@
 <script lang="ts">
-  import { AdminShareStatus, type AdminShareVO } from "$api/types";
+  import {
+    AdminShareStatus,
+    AdminShareStatusLabel,
+    ShareType,
+    ShareTypeLabel,
+    type AdminShareVO,
+  } from "$api/types";
   import { formatDateTime } from "$utils/format";
-  import { Badge } from "$components/ui/badge";
+  import { Badge, type BadgeVariant } from "$components/ui/badge";
   import { Button } from "$components/ui/button";
   import * as Card from "$components/ui/card";
   import DateTimePicker from "$components/ui/date-picker/date-time-picker.svelte";
   import { Input } from "$components/ui/input";
   import * as Table from "$components/ui/table";
-
-  type BadgeVariant = "default" | "secondary" | "destructive" | "outline";
 
   interface Props {
     shares: AdminShareVO[];
@@ -21,7 +25,7 @@
     sharesSharerName: string;
     sharesStartTime: string;
     sharesEndTime: string;
-    getStatusBadgeVariant: (status: number) => BadgeVariant;
+    getShareStatusBadgeVariant: (status: number) => BadgeVariant;
     onSearch: () => void;
     onClearFilters: () => void;
     onLoadShares: () => void;
@@ -40,7 +44,7 @@
     sharesSharerName = $bindable(""),
     sharesStartTime = $bindable(""),
     sharesEndTime = $bindable(""),
-    getStatusBadgeVariant,
+    getShareStatusBadgeVariant,
     onSearch,
     onClearFilters,
     onLoadShares,
@@ -65,22 +69,25 @@
         />
 
         <select
+          aria-label="分享状态筛选"
           bind:value={sharesStatus}
           class="bg-background focus:border-primary h-9 w-full rounded-md border px-3 text-sm focus:outline-none"
         >
           <option value="">全部状态</option>
-          <option value={1}>有效</option>
-          <option value={0}>已取消</option>
-          <option value={2}>已过期</option>
+          {#each [AdminShareStatus.ACTIVE, AdminShareStatus.CANCELLED, AdminShareStatus.EXPIRED] as statusValue}
+            <option value={statusValue}>{AdminShareStatusLabel[statusValue]}</option>
+          {/each}
         </select>
 
         <select
+          aria-label="分享类型筛选"
           bind:value={sharesShareType}
           class="bg-background focus:border-primary h-9 w-full rounded-md border px-3 text-sm focus:outline-none"
         >
           <option value="">全部类型</option>
-          <option value={0}>公开</option>
-          <option value={1}>私密</option>
+          {#each [ShareType.PUBLIC, ShareType.PRIVATE] as typeValue}
+            <option value={typeValue}>{ShareTypeLabel[typeValue]}</option>
+          {/each}
         </select>
 
         <Input
@@ -128,7 +135,11 @@
               <Table.Cell class="font-mono">{share.shareCode}</Table.Cell>
               <Table.Cell>{share.sharerName}</Table.Cell>
               <Table.Cell>
-                <Badge variant={share.shareType === 0 ? "default" : "secondary"}>
+                <Badge
+                  variant={share.shareType === ShareType.PUBLIC
+                    ? "default"
+                    : "secondary"}
+                >
                   {share.shareTypeDesc}
                 </Badge>
               </Table.Cell>
@@ -141,7 +152,7 @@
                 </div>
               </Table.Cell>
               <Table.Cell>
-                <Badge variant={getStatusBadgeVariant(share.status)}>
+                <Badge variant={getShareStatusBadgeVariant(share.status)}>
                   {share.statusDesc}
                 </Badge>
               </Table.Cell>
@@ -188,7 +199,7 @@
           <Button
             variant="outline"
             size="sm"
-            disabled={sharesPageNum <= 1}
+            disabled={sharesPageNum <= 1 || sharesLoading}
             onclick={() => {
               sharesPageNum--;
               onLoadShares();
@@ -199,7 +210,7 @@
           <Button
             variant="outline"
             size="sm"
-            disabled={sharesPageNum >= sharesTotalPages}
+            disabled={sharesPageNum >= sharesTotalPages || sharesLoading}
             onclick={() => {
               sharesPageNum++;
               onLoadShares();

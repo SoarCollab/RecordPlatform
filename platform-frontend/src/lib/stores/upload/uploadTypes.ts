@@ -55,7 +55,6 @@ export interface UploadStoreContext {
 }
 
 export const CHUNK_CONFIG = {
-  MIN_SIZE: 2 * 1024 * 1024,
   MAX_SIZE: 80 * 1024 * 1024,
   RULES: [
     { maxFileSize: 10 * 1024 * 1024, chunkSize: 2 * 1024 * 1024 },

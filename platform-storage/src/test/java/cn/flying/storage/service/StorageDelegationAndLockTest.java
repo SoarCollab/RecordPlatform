@@ -29,14 +29,13 @@ import software.amazon.awssdk.services.s3.model.PutObjectResponse;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -97,18 +96,32 @@ class StorageDelegationAndLockTest {
     }
 
     @Test
-    @DisplayName("ConsistencyRepairHealthIndicator reports UP with mode=delegated")
+    @DisplayName("ConsistencyRepairHealthIndicator reports UP/DEGRADED/DOWN/UNKNOWN in delegated mode")
     void consistencyHealthIndicatorReportsDelegatedUp() {
         StorageProperties properties = new StorageProperties();
         properties.setMode(StorageProperties.StorageMode.DELEGATED);
         ConsistencyRepairHealthIndicator indicator = new ConsistencyRepairHealthIndicator();
         ReflectionTestUtils.setField(indicator, "storageProperties", properties);
         ReflectionTestUtils.setField(indicator, "faultDomainManager", faultDomainManager);
+        ReflectionTestUtils.setField(indicator, "s3Monitor", s3Monitor);
 
-        Health health = indicator.health();
+        when(faultDomainManager.getActiveDomains()).thenReturn(List.of());
+        assertThat(indicator.health().getStatus()).isEqualTo(Status.UNKNOWN);
 
-        assertThat(health.getStatus()).isEqualTo(Status.UP);
-        assertThat(health.getDetails()).containsEntry("mode", "delegated");
+        when(faultDomainManager.getActiveDomains()).thenReturn(List.of("domain-a"));
+        when(faultDomainManager.getNodesInDomain("domain-a")).thenReturn(Set.of("node-a", "node-b"));
+
+        when(s3Monitor.isNodeOnline("node-a")).thenReturn(true);
+        when(s3Monitor.isNodeOnline("node-b")).thenReturn(true);
+        Health upHealth = indicator.health();
+        assertThat(upHealth.getStatus()).isEqualTo(Status.UP);
+        assertThat(upHealth.getDetails()).containsEntry("mode", "delegated");
+
+        when(s3Monitor.isNodeOnline("node-b")).thenReturn(false);
+        assertThat(indicator.health().getStatus()).isEqualTo(new Status("DEGRADED"));
+
+        when(s3Monitor.isNodeOnline("node-a")).thenReturn(false);
+        assertThat(indicator.health().getStatus()).isEqualTo(Status.DOWN);
     }
 
     @Test
@@ -154,6 +167,7 @@ class StorageDelegationAndLockTest {
             ReflectionTestUtils.setField(service, "clientManager", clientManager);
             ReflectionTestUtils.setField(service, "degradedWriteTracker", degradedWriteTracker);
             ReflectionTestUtils.setField(service, "consistencyRepairService", repairService);
+            ReflectionTestUtils.setField(service, "bucketSupport", new StorageBucketSupport());
             ReflectionTestUtils.setField(service, "uploadExecutor", executor);
 
             S3Client s3Client = mock(S3Client.class);
@@ -191,12 +205,12 @@ class StorageDelegationAndLockTest {
         when(redissonClient.getLock("storage:standby:promote:lock")).thenReturn(rLock);
 
         // 1. Lock busy -> skip
-        when(rLock.tryLock(eq(0L), anyLong(), eq(TimeUnit.SECONDS))).thenReturn(false);
+        when(rLock.tryLock(0L, TimeUnit.SECONDS)).thenReturn(false);
         manager.checkDomainHealthAndPromote();
         verify(faultDomainManager, never()).getActiveDomains();
 
         // 2. Lock acquired -> runs and unlocks
-        when(rLock.tryLock(eq(0L), anyLong(), eq(TimeUnit.SECONDS))).thenReturn(true);
+        when(rLock.tryLock(0L, TimeUnit.SECONDS)).thenReturn(true);
         when(rLock.isHeldByCurrentThread()).thenReturn(true);
         when(faultDomainManager.getActiveDomains()).thenReturn(List.of("domain-a"));
         when(faultDomainManager.countHealthyNodesInDomain("domain-a")).thenReturn(0);
@@ -215,7 +229,7 @@ class StorageDelegationAndLockTest {
         manager.checkDomainHealthAndPromote();
 
         // 4. Interrupted -> preserves interrupt flag
-        when(rLock.tryLock(eq(0L), anyLong(), eq(TimeUnit.SECONDS))).thenThrow(new InterruptedException("stop"));
+        when(rLock.tryLock(0L, TimeUnit.SECONDS)).thenThrow(new InterruptedException("stop"));
         manager.checkDomainHealthAndPromote();
         assertThat(Thread.interrupted()).isTrue();
 
@@ -242,12 +256,12 @@ class StorageDelegationAndLockTest {
         when(redissonClient.getLock("storage:domain:recovery:lock")).thenReturn(rLock);
 
         // 1. Lock busy -> skips claiming pending syncs
-        when(rLock.tryLock(eq(0L), anyLong(), eq(TimeUnit.SECONDS))).thenReturn(false);
+        when(rLock.tryLock(0L, TimeUnit.SECONDS)).thenReturn(false);
         listener.checkPendingSyncs();
         verify(degradedWriteTracker, never()).claimPendingSyncs();
 
         // 2. Lock acquired -> claims pending syncs and unlocks
-        when(rLock.tryLock(eq(0L), anyLong(), eq(TimeUnit.SECONDS))).thenReturn(true);
+        when(rLock.tryLock(0L, TimeUnit.SECONDS)).thenReturn(true);
         when(rLock.isHeldByCurrentThread()).thenReturn(true);
         when(degradedWriteTracker.claimPendingSyncs()).thenReturn(List.of());
         listener.checkPendingSyncs();

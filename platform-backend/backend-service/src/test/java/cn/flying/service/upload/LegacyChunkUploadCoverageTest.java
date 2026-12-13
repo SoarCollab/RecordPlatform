@@ -437,9 +437,11 @@ class LegacyChunkUploadCoverageTest {
                 1L, "suid-1", s, List.of(), List.of(), eventPublisher, this))
                 .isInstanceOf(RetryableException.class);
 
-        // Legacy sunset block check
+        // Legacy sunset block check: blocks new startUpload sessions while draining in-flight sessions
         ReflectionTestUtils.setField(service, "legacyProxyEnabled", false);
-        assertThatThrownBy(() -> service.resumeUpload(1L, "cid-life")).isInstanceOf(GeneralException.class);
+        assertThatThrownBy(() -> service.startUpload(1L, "a.txt", 10L, "text/plain", null, 10, 1, null, null))
+                .isInstanceOf(GeneralException.class);
+        assertThat(service.resumeUpload(1L, "cid-life").getTotalChunks()).isEqualTo(2);
         ReflectionTestUtils.setField(service, "legacyProxyEnabled", true);
 
         // completeUploadWithFinalizationLock failure & catch blocks

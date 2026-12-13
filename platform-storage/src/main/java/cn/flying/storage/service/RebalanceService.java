@@ -112,6 +112,7 @@ public class RebalanceService {
      */
     public void scheduleRebalance(String triggerNode, RebalanceType type) {
         if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            log.debug("DELEGATED 存储模式下跳过再平衡调度: triggerNode={}, type={}", triggerNode, type);
             return;
         }
         // 使用分布式锁确保只有一个实例执行再平衡

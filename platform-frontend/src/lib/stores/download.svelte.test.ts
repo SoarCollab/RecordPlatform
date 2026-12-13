@@ -1726,6 +1726,46 @@ describe("download store extra branches", () => {
     expect(Array.isArray(download.failedTasks)).toBe(true);
     expect(typeof download.isDownloading).toBe("boolean");
   });
+
+  it("streaming 在 key grant 消费失败时应中止已打开的可写文件流", async () => {
+    const writable = {
+      write: vi.fn(async () => {}),
+      seek: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+      abort: vi.fn(async () => {}),
+    };
+    const fileHandle = {
+      createWritable: vi.fn(async () => writable),
+    };
+    Object.defineProperty(window, "showSaveFilePicker", {
+      value: vi.fn().mockResolvedValue(fileHandle),
+      configurable: true,
+    });
+    mocks.fileApi.consumeDownloadKeyGrant.mockRejectedValueOnce(
+      new Error("key grant expired"),
+    );
+
+    const download = await loadDownloadStore();
+    const id = await download.startDownload(
+      "hash-grant-fail",
+      "grant-fail.bin",
+      { type: "owned" },
+      1024,
+      "streaming",
+    );
+
+    await waitForStatus(
+      () => download.tasks.find((task) => task.id === id)?.status,
+      "failed",
+    );
+
+    expect(fileHandle.createWritable).toHaveBeenCalledTimes(1);
+    expect(writable.abort).toHaveBeenCalledTimes(1);
+    expect(writable.close).not.toHaveBeenCalled();
+    expect(download.tasks.find((task) => task.id === id)?.error).toBe(
+      "key grant expired",
+    );
+  });
 });
 
 it("restoreTasks 在 totalChunks=0 时进度应回退为 0", async () => {

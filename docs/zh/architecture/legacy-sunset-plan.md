@@ -24,8 +24,9 @@
 - **指标名称**: `record_platform_legacy_path_invocations_total`
 - **维度标签**:
   - `path`: 区分兼容路径（`legacy_chunk_proxy_upload`、`legacy_proof_bundle_v1_1`、`legacy_key_grant_plaintext_v0`）
+  - `operation`: 具体操作方法（如 `startUpload`、`uploadChunk`、`completeUpload`、`exportByFileId`、`deliverLegacyPlaintext`）
   - `outcome`: `allowed` 或 `disabled`
-- **校验测试**: `LegacyPathSunsetSwitchTest` 覆盖开关开启与关闭行为以及计数上报。
+- **校验测试**: `LegacyPathSunsetSwitchTest` 覆盖开关开启与关闭行为、Nacos 动态环境刷新以及计数上报。
 
 ### 2.2 配置开关与 Nacos 覆盖
 
@@ -41,7 +42,7 @@ proof:
     enabled: ${PROOF_LEGACY_BUNDLE_V1_1_ENABLED:true}
 ```
 
-当任一开关设为 `false` 时，对应服务在进入处理逻辑前立即拒绝请求并记录 `outcome="disabled"`，避免配置漂移后仍意外执行兼容路径。
+当开关设为 `false` 时，对应服务直接从 Spring `Environment` 动态读取最新配置并在入口拒绝对外新建/导出请求（`LegacyChunkUploadService#startUpload` 拒绝新建代理上传会话并记录 `outcome="disabled"`，已创建的在途会话仍允许通过 `uploadChunk` / `completeUpload` / `pauseUpload` / `resumeUpload` / `getUploadProgress` / `cancelUpload` 平滑完成或取消收敛，同时上报 `outcome="allowed"` 供观察清零进度；`ProofBundleServiceImpl` 直接以 `FILE_ACCEPT_NOT_SUPPORT` 拒绝并记录 `outcome="disabled"`）。
 
 ---
 

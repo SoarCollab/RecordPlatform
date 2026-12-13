@@ -15,8 +15,82 @@ import {
   type UploadTask,
 } from "./uploadTypes";
 
+interface ChunkTransferResult {
+  chunkBytes: number;
+  extraUpdates?: Partial<UploadTask>;
+}
+
+/**
+ * Executes pending chunk transfers using bounded concurrency while keeping upload progress,
+ * speed metrics, and status-cancellation guards consistent across upload paths.
+ */
+async function runConcurrentChunkWorkers(
+  task: UploadTask,
+  chunkSet: Set<number>,
+  ctx: UploadStoreContext,
+  sortUploadedChunks: boolean,
+  transferChunk: (index: number) => Promise<ChunkTransferResult>,
+): Promise<void> {
+  const queue: number[] = [];
+  for (let index = 0; index < task.totalChunks; index++) {
+    if (!chunkSet.has(index)) {
+      queue.push(index);
+    }
+  }
+  if (queue.length === 0) {
+    return;
+  }
+
+  let lastTime = Date.now();
+  const workerCount = Math.min(MAX_CONCURRENT_CHUNKS, queue.length);
+
+  const processQueue = async (): Promise<void> => {
+    while (queue.length > 0) {
+      const currentTask = ctx.getTask(task.id);
+      if (!currentTask || currentTask.status !== "uploading") {
+        break;
+      }
+
+      const index = queue.shift();
+      if (index === undefined) {
+        break;
+      }
+
+      const { chunkBytes, extraUpdates } = await transferChunk(index);
+      chunkSet.add(index);
+
+      const now = Date.now();
+      const timeDiff = (now - lastTime) / 1000;
+      const speed = timeDiff > 0 ? chunkBytes / timeDiff : 0;
+      lastTime = now;
+
+      const nextProgress = Math.round((chunkSet.size / task.totalChunks) * 100);
+      const current = ctx.getTask(task.id);
+      const nextServerProgress = Math.max(
+        current?.serverProgress ?? 0,
+        nextProgress,
+      );
+      const uploadedChunks = Array.from(chunkSet);
+      if (sortUploadedChunks) {
+        uploadedChunks.sort((a, b) => a - b);
+      }
+
+      ctx.updateTask(task.id, {
+        uploadedChunks,
+        progress: nextProgress,
+        serverProgress: nextServerProgress,
+        speed,
+        ...extraUpdates,
+      });
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => processQueue()));
+}
+
 /**
  * Uploads remaining chunks through the legacy backend proxy path concurrently.
+ * Retained only to drain resumed legacy proxy upload sessions until Wave E5 removal.
  */
 export async function uploadChunks(
   task: UploadTask,
@@ -32,70 +106,19 @@ export async function uploadChunks(
   }
   const chunkSet = ctx.uploadedChunkSets.get(task.id)!;
 
-  const chunksToUpload: number[] = [];
-  for (let i = 0; i < task.totalChunks; i++) {
-    if (!chunkSet.has(i)) {
-      chunksToUpload.push(i);
-    }
-  }
-
-  let lastTime = Date.now();
-
-  const uploadChunk = async (chunkNumber: number): Promise<void> => {
-    const currentTask = ctx.getTask(task.id);
-    if (!currentTask || currentTask.status !== "uploading") {
-      return;
-    }
-
-    const start = chunkNumber * chunkSize;
-    const end = Math.min(start + chunkSize, file.size);
-    const chunk = file.slice(start, end);
-    const chunkBytes = end - start;
-
-    await uploadApi.uploadChunk(task.clientId!, chunkNumber, chunk);
-
-    chunkSet.add(chunkNumber);
-
-    const now = Date.now();
-    const timeDiff = (now - lastTime) / 1000;
-    const speed = timeDiff > 0 ? chunkBytes / timeDiff : 0;
-    lastTime = now;
-
-    const nextProgress = Math.round((chunkSet.size / task.totalChunks) * 100);
-    const current = ctx.getTask(task.id);
-    const nextServerProgress = Math.max(
-      current?.serverProgress ?? 0,
-      nextProgress,
-    );
-
-    ctx.updateTask(task.id, {
-      uploadedChunks: Array.from(chunkSet),
-      progress: nextProgress,
-      serverProgress: nextServerProgress,
-      speed,
-    });
-  };
-
-  const queue = [...chunksToUpload];
-  const workers: Promise<void>[] = [];
-
-  const processQueue = async () => {
-    while (queue.length > 0) {
-      const currentTask = ctx.getTask(task.id);
-      if (!currentTask || currentTask.status !== "uploading") {
-        break;
-      }
-
-      const chunkNumber = queue.shift()!;
-      await uploadChunk(chunkNumber);
-    }
-  };
-
-  for (let i = 0; i < MAX_CONCURRENT_CHUNKS; i++) {
-    workers.push(processQueue());
-  }
-
-  await Promise.all(workers);
+  await runConcurrentChunkWorkers(
+    task,
+    chunkSet,
+    ctx,
+    false,
+    async (chunkNumber) => {
+      const start = chunkNumber * chunkSize;
+      const end = Math.min(start + chunkSize, file.size);
+      const chunk = file.slice(start, end);
+      await uploadApi.uploadChunk(task.clientId!, chunkNumber, chunk);
+      return { chunkBytes: end - start };
+    },
+  );
 }
 
 /**
@@ -127,21 +150,7 @@ export async function uploadDirectParts(
   }
   const chunkSet = ctx.uploadedChunkSets.get(task.id)!;
 
-  const chunksToUpload: number[] = [];
-  for (let index = 0; index < task.totalChunks; index++) {
-    if (!chunkSet.has(index)) {
-      chunksToUpload.push(index);
-    }
-  }
-
-  let lastTime = Date.now();
-
-  const uploadPart = async (index: number): Promise<void> => {
-    const currentTask = ctx.getTask(task.id);
-    if (!currentTask || currentTask.status !== "uploading") {
-      return;
-    }
-
+  await runConcurrentChunkWorkers(task, chunkSet, ctx, true, async (index) => {
     const part = partsByIndex.get(index);
     if (!part) {
       throw new Error(`缺少直传分片 URL: ${index}`);
@@ -153,55 +162,19 @@ export async function uploadDirectParts(
     const start = index * chunkSize;
     const end = Math.min(start + chunkSize, file.size);
     const chunk = file.slice(start, end);
-    const chunkBytes = end - start;
     const eTag = await uploadApi.uploadDirectPart(part.uploadUrl, chunk);
 
-    chunkSet.add(index);
     completedParts.set(index, { index, eTag });
 
-    const now = Date.now();
-    const timeDiff = (now - lastTime) / 1000;
-    const speed = timeDiff > 0 ? chunkBytes / timeDiff : 0;
-    lastTime = now;
-
-    const nextProgress = Math.round((chunkSet.size / task.totalChunks) * 100);
-    const current = ctx.getTask(task.id);
-    const nextServerProgress = Math.max(
-      current?.serverProgress ?? 0,
-      nextProgress,
-    );
-
-    ctx.updateTask(task.id, {
-      uploadedChunks: Array.from(chunkSet).sort((a, b) => a - b),
-      directCompletedParts: Array.from(completedParts.values()).sort(
-        (a, b) => a.index - b.index,
-      ),
-      progress: nextProgress,
-      serverProgress: nextServerProgress,
-      speed,
-    });
-  };
-
-  const queue = [...chunksToUpload];
-  const workers: Promise<void>[] = [];
-
-  const processQueue = async () => {
-    while (queue.length > 0) {
-      const currentTask = ctx.getTask(task.id);
-      if (!currentTask || currentTask.status !== "uploading") {
-        break;
-      }
-
-      const index = queue.shift()!;
-      await uploadPart(index);
-    }
-  };
-
-  for (let i = 0; i < MAX_CONCURRENT_CHUNKS; i++) {
-    workers.push(processQueue());
-  }
-
-  await Promise.all(workers);
+    return {
+      chunkBytes: end - start,
+      extraUpdates: {
+        directCompletedParts: Array.from(completedParts.values()).sort(
+          (a, b) => a.index - b.index,
+        ),
+      },
+    };
+  });
 }
 
 /**

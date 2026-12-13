@@ -341,6 +341,10 @@ class DirectUploadConstrainedHeapIT {
      * 构建受测提升服务。
      */
     private DirectUploadPromotionService service() {
+        CrossEndpointStreamer crossEndpointStreamer = new CrossEndpointStreamer(
+                storageProperties, operationIntentStore, meterRegistry);
+        SameEndpointCopier sameEndpointCopier = new SameEndpointCopier(
+                operationIntentStore, meterRegistry, crossEndpointStreamer);
         return new DirectUploadPromotionService(
                 clientManager,
                 s3Monitor,
@@ -352,7 +356,9 @@ class DirectUploadConstrainedHeapIT {
                 receiptStore,
                 operationIntentStore,
                 executor,
-                meterRegistry
+                meterRegistry,
+                crossEndpointStreamer,
+                sameEndpointCopier
         );
     }
 

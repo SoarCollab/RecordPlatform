@@ -1,17 +1,15 @@
 <script lang="ts">
   import {
     AdminFileStatus,
-    AdminShareStatus,
+    AdminShareStatusLabel,
     type AdminFileDetailVO,
   } from "$api/types";
   import { formatDateTime, formatFileSize } from "$utils/format";
   import { isFilePreviewable } from "$utils/file-preview";
-  import { Badge } from "$components/ui/badge";
+  import { Badge, type BadgeVariant } from "$components/ui/badge";
   import { Button } from "$components/ui/button";
   import * as Dialog from "$components/ui/dialog";
   import { Separator } from "$components/ui/separator";
-
-  type BadgeVariant = "default" | "secondary" | "destructive" | "outline";
 
   interface Props {
     open: boolean;
@@ -19,7 +17,8 @@
     detailLoading: boolean;
     downloadingHash: string | null;
     statusUpdatingId: string | null;
-    getStatusBadgeVariant: (status: number) => BadgeVariant;
+    getFileStatusBadgeVariant: (status: number) => BadgeVariant;
+    getShareStatusBadgeVariant: (status: number) => BadgeVariant;
     onPreview: (fileHash: string, contentType: string, fileName: string) => void;
     onDownload: (fileHash: string, fileName: string) => void;
     onUpdateStatus: (fileId: string, newStatus: number) => void;
@@ -32,7 +31,8 @@
     detailLoading,
     downloadingHash,
     statusUpdatingId,
-    getStatusBadgeVariant,
+    getFileStatusBadgeVariant,
+    getShareStatusBadgeVariant,
     onPreview,
     onDownload,
     onUpdateStatus,
@@ -72,7 +72,7 @@
             </div>
             <div>
               <p class="text-muted-foreground text-sm">状态</p>
-              <Badge variant={getStatusBadgeVariant(selectedFile.status)}>
+              <Badge variant={getFileStatusBadgeVariant(selectedFile.status)}>
                 {selectedFile.statusDesc}
               </Badge>
             </div>
@@ -164,12 +164,8 @@
                       by {share.sharerName}
                     </span>
                   </div>
-                  <Badge variant={getStatusBadgeVariant(share.status)}>
-                    {share.status === AdminShareStatus.CANCELLED
-                      ? "已取消"
-                      : share.status === AdminShareStatus.ACTIVE
-                        ? "有效"
-                        : "已过期"}
+                  <Badge variant={getShareStatusBadgeVariant(share.status)}>
+                    {AdminShareStatusLabel[share.status] ?? "未知"}
                   </Badge>
                 </div>
               {/each}

@@ -39,10 +39,13 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -95,19 +98,46 @@ public class ShareDownloadMetadataService {
         Page<FileShare> sharePage = new Page<>(page.getCurrent(), page.getSize());
         fileShareMapper.selectPage(sharePage, wrapper);
 
-        List<FileShareVO> shareVOList = new ArrayList<>();
-        for (FileShare share : sharePage.getRecords()) {
-            FileShareVO vo = convertFileShareToVO(share);
-
+        List<FileShare> records = sharePage.getRecords();
+        List<List<String>> parsedHashesList = new ArrayList<>(records.size());
+        Set<String> allFileHashes = new LinkedHashSet<>();
+        for (FileShare share : records) {
             List<String> fileHashes = shareValidation.parseFileHashes(share.getFileHashes());
+            parsedHashesList.add(fileHashes);
             if (CommonUtils.isNotEmpty(fileHashes)) {
-                LambdaQueryWrapper<File> fileWrapper = new LambdaQueryWrapper<File>()
-                        .eq(File::getUid, userId)
-                        .in(File::getFileHash, fileHashes);
-                List<File> files = repo.list(fileWrapper);
-                vo.setFileNames(files.stream().map(File::getFileName).toList());
+                allFileHashes.addAll(fileHashes);
             }
+        }
 
+        Map<String, List<String>> fileNamesByHash = new HashMap<>();
+        if (!allFileHashes.isEmpty()) {
+            LambdaQueryWrapper<File> fileWrapper = new LambdaQueryWrapper<File>()
+                    .eq(File::getUid, userId)
+                    .in(File::getFileHash, allFileHashes);
+            for (File file : repo.list(fileWrapper)) {
+                if (file.getFileHash() != null && file.getFileName() != null) {
+                    fileNamesByHash
+                            .computeIfAbsent(file.getFileHash(), ignored -> new ArrayList<>())
+                            .add(file.getFileName());
+                }
+            }
+        }
+
+        List<FileShareVO> shareVOList = new ArrayList<>(records.size());
+        for (int index = 0; index < records.size(); index++) {
+            FileShare share = records.get(index);
+            FileShareVO vo = convertFileShareToVO(share);
+            List<String> fileHashes = parsedHashesList.get(index);
+            if (CommonUtils.isNotEmpty(fileHashes)) {
+                List<String> resolvedNames = new ArrayList<>();
+                for (String hash : fileHashes) {
+                    List<String> matched = fileNamesByHash.get(hash);
+                    if (matched != null) {
+                        resolvedNames.addAll(matched);
+                    }
+                }
+                vo.setFileNames(resolvedNames);
+            }
             shareVOList.add(vo);
         }
 
@@ -232,7 +262,6 @@ public class ShareDownloadMetadataService {
      * Downloads chunk bytes for an authenticated share after enforcing transfer size bounds.
      */
     public List<byte[]> getSharedFileContent(
-            Long userId,
             String shareCode,
             String fileHash,
             FileRepositoryGateway repo

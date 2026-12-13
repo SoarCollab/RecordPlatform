@@ -24,8 +24,9 @@ Every backend compatibility entry point emits counts through Micrometer:
 - **Metric Name**: `record_platform_legacy_path_invocations_total`
 - **Tags**:
   - `path`: `legacy_chunk_proxy_upload`, `legacy_proof_bundle_v1_1`, `legacy_key_grant_plaintext_v0`
+  - `operation`: operation or entry method (for example `startUpload`, `uploadChunk`, `completeUpload`, `exportByFileId`, `deliverLegacyPlaintext`)
   - `outcome`: `allowed` or `disabled`
-- **Verification**: `LegacyPathSunsetSwitchTest` verifies both enabled execution and fail-closed rejection when toggles are disabled.
+- **Verification**: `LegacyPathSunsetSwitchTest` verifies enabled execution, live `Environment` property updates, in-flight session draining, and fail-closed rejection when toggles are disabled.
 
 ### 2.2 Runtime Switches
 
@@ -41,7 +42,7 @@ proof:
     enabled: ${PROOF_LEGACY_BUNDLE_V1_1_ENABLED:true}
 ```
 
-Setting either toggle to `false` causes incoming requests on that compatibility path to fail immediately while incrementing `outcome="disabled"`.
+Services resolve toggles dynamically from Spring `Environment` so Nacos config reloads take effect without restarting. Setting `proof.legacy-bundle-v1-1.enabled=false` immediately rejects `ProofBundleServiceImpl` exports with `FILE_ACCEPT_NOT_SUPPORT` and increments `outcome="disabled"`. Setting `upload.legacy-proxy.enabled=false` rejects new legacy upload sessions at `LegacyChunkUploadService#startUpload` with `outcome="disabled"` while allowing already-started in-flight sessions (`uploadChunk`, `completeUpload`, `pauseUpload`, `resumeUpload`, `getUploadProgress`, `cancelUpload`) to drain cleanly (emitting `outcome="allowed"` so operators can observe traffic converge to zero).
 
 ---
 

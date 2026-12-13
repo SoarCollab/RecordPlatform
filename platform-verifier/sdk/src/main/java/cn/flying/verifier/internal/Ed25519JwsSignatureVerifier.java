@@ -46,7 +46,10 @@ public final class Ed25519JwsSignatureVerifier {
             VerificationAccumulator checks,
             VerificationSummaryBuilder summary
     ) {
-        SignedProofBundleModel.SignatureMetadata signatureMetadata = evidence.manifest().signature();
+        SignedProofBundleModel.SignatureMetadata signatureMetadata =
+                evidence == null || evidence.manifest() == null
+                        ? null
+                        : evidence.manifest().signature();
         if (signatureMetadata == null || signatureMetadata.keyVersion() == null) {
             checks.fail("signature.jws", "signature", VerificationCode.SIGNATURE_INVALID,
                     "Manifest signing metadata is missing");

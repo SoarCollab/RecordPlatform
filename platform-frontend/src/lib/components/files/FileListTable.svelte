@@ -19,7 +19,7 @@
     selectableFiles: FileVO[];
     allCurrentPageSelected: boolean;
     downloadTasks: DownloadTask[];
-    onLoadFiles: () => void;
+    onPageChange: (targetPage: number) => void;
     onToggleSelectAll: (checked: boolean) => void;
     onToggleFileSelection: (file: FileVO, checked: boolean) => void;
     onNavigateDetail: (fileHash: string) => void;
@@ -31,14 +31,14 @@
   let {
     files,
     loading,
-    page = $bindable(1),
+    page,
     total,
     pageSize,
     selectedFileIds,
     selectableFiles,
     allCurrentPageSelected,
     downloadTasks,
-    onLoadFiles,
+    onPageChange,
     onToggleSelectAll,
     onToggleFileSelection,
     onNavigateDetail,
@@ -311,11 +311,8 @@
             <Button
               variant="outline"
               size="sm"
-              disabled={page <= 1}
-              onclick={() => {
-                page--;
-                onLoadFiles();
-              }}
+              disabled={loading || page <= 1}
+              onclick={() => onPageChange(page - 1)}
             >
               上一页
             </Button>
@@ -325,11 +322,8 @@
             <Button
               variant="outline"
               size="sm"
-              disabled={page >= Math.ceil(total / pageSize)}
-              onclick={() => {
-                page++;
-                onLoadFiles();
-              }}
+              disabled={loading || page >= Math.ceil(total / pageSize)}
+              onclick={() => onPageChange(page + 1)}
             >
               下一页
             </Button>

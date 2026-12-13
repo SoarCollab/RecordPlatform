@@ -105,6 +105,18 @@ class DistributedStorageServiceImplTest {
     @BeforeEach
     void setUp() {
         uploadExecutor = Executors.newFixedThreadPool(4);
+        StorageBucketSupport bucketSupport = new StorageBucketSupport();
+        StorageReadRouter readRouter = new StorageReadRouter(clientManager, s3Monitor, faultDomainManager);
+        DirectUploadOrchestrator orchestrator = new DirectUploadOrchestrator(
+                clientManager, s3Monitor, storageProperties, faultDomainManager,
+                directUploadPromotionService, directUploadStagingTracker, bucketSupport);
+        StorageClusterAdminService clusterAdminService = new StorageClusterAdminService(
+                clientManager, s3Monitor, storageProperties, faultDomainManager,
+                rebalanceService, degradedWriteTracker);
+        ReflectionTestUtils.setField(storageService, "bucketSupport", bucketSupport);
+        ReflectionTestUtils.setField(storageService, "storageReadRouter", readRouter);
+        ReflectionTestUtils.setField(storageService, "directUploadOrchestrator", orchestrator);
+        ReflectionTestUtils.setField(storageService, "storageClusterAdminService", clusterAdminService);
         ReflectionTestUtils.setField(storageService, "uploadExecutor", uploadExecutor);
         lenient().when(storageProperties.getDirectUpload())
                 .thenReturn(new StorageProperties.DirectUploadConfig());

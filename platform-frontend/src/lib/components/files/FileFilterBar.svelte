@@ -45,6 +45,7 @@
     />
   </div>
   <select
+    aria-label="文件状态"
     bind:value={statusFilter}
     onchange={onSearch}
     class="border-input bg-background ring-offset-background focus-visible:ring-ring h-10 rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"

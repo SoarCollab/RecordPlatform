@@ -10,7 +10,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -47,9 +46,6 @@ public class StandbyPoolManager {
 
     private RedissonClient redissonClient;
 
-    @Value("${storage.standby.lock-timeout-seconds:60}")
-    private long lockTimeoutSeconds = 60L;
-
     /**
      * 定期检查故障域健康状态
      * 当活跃域节点低于最低要求时，触发备用节点提升
@@ -80,7 +76,8 @@ public class StandbyPoolManager {
         RLock lock = client.getLock(LOCK_KEY);
         boolean acquired = false;
         try {
-            acquired = lock.tryLock(0, lockTimeoutSeconds, TimeUnit.SECONDS);
+            // Omit explicit leaseTime so Redisson watchdog renews the lock while promotion runs
+            acquired = lock.tryLock(0, TimeUnit.SECONDS);
             if (!acquired) {
                 log.debug("Standby promotion lock is held by another instance; skipping check");
                 return;

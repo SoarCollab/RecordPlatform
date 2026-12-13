@@ -286,10 +286,12 @@ public class StorageReadRouter {
 
     private Optional<byte[]> tryGetObjectFromNode(String nodeName, String objectName) {
         if (!s3Monitor.isNodeOnline(nodeName)) {
+            log.debug("Skipping offline node '{}' when reading '{}'", nodeName, objectName);
             return Optional.empty();
         }
         S3Client client = clientManager.getClient(nodeName);
         if (client == null) {
+            log.debug("Skipping node '{}' with unavailable S3Client when reading '{}'", nodeName, objectName);
             return Optional.empty();
         }
 
@@ -338,10 +340,12 @@ public class StorageReadRouter {
 
     private Optional<String> tryGetPresignedUrlFromNode(String nodeName, String objectName) {
         if (!s3Monitor.isNodeOnline(nodeName)) {
+            log.debug("Skipping offline node '{}' when presigning '{}'", nodeName, objectName);
             return Optional.empty();
         }
         S3Client client = clientManager.getClient(nodeName);
         if (client == null) {
+            log.debug("Skipping node '{}' with unavailable S3Client when presigning '{}'", nodeName, objectName);
             return Optional.empty();
         }
 
@@ -415,6 +419,9 @@ public class StorageReadRouter {
             if (isMissingObject(e)) {
                 return new HeadLookupResult(HeadLookupStatus.MISSING, null);
             }
+            String errorCode = e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : "";
+            log.warn("S3 error inspecting HEAD for '{}' on node '{}' (status={}, code={}): {}",
+                    objectName, nodeName, e.statusCode(), errorCode, e.getMessage());
             return new HeadLookupResult(HeadLookupStatus.UNAVAILABLE, null);
         } catch (Exception e) {
             log.error("Unexpected error reading HEAD for '{}' on node '{}': {}",

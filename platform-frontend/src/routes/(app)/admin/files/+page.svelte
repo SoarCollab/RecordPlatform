@@ -20,6 +20,7 @@
     type AdminShareVO,
     type ShareAccessLogVO,
   } from "$api/types";
+  import type { BadgeVariant } from "$components/ui/badge";
   import * as Tabs from "$components/ui/tabs";
   import AdminFileDetailDialog from "$components/admin/files/AdminFileDetailDialog.svelte";
   import AdminFilesTab from "$components/admin/files/AdminFilesTab.svelte";
@@ -342,17 +343,26 @@
     }
   }
 
-  function getStatusBadgeVariant(
-    status: number,
-  ): "default" | "secondary" | "destructive" | "outline" {
+  function getFileStatusBadgeVariant(status: number): BadgeVariant {
     switch (status) {
       case AdminFileStatus.COMPLETED:
-      case AdminShareStatus.ACTIVE:
         return "default";
       case AdminFileStatus.FAILED:
-      case AdminShareStatus.CANCELLED:
         return "destructive";
       case AdminFileStatus.DELETED:
+        return "secondary";
+      case AdminFileStatus.PROCESSING:
+      default:
+        return "outline";
+    }
+  }
+
+  function getShareStatusBadgeVariant(status: number): BadgeVariant {
+    switch (status) {
+      case AdminShareStatus.ACTIVE:
+        return "default";
+      case AdminShareStatus.CANCELLED:
+        return "destructive";
       case AdminShareStatus.EXPIRED:
         return "secondary";
       default:
@@ -390,7 +400,7 @@
         bind:filesStartTime
         bind:filesEndTime
         {downloadingHash}
-        {getStatusBadgeVariant}
+        {getFileStatusBadgeVariant}
         onSearch={handleFilesSearch}
         onClearFilters={clearFilesFilters}
         onLoadFiles={loadFiles}
@@ -413,7 +423,7 @@
         bind:sharesSharerName
         bind:sharesStartTime
         bind:sharesEndTime
-        {getStatusBadgeVariant}
+        {getShareStatusBadgeVariant}
         onSearch={handleSharesSearch}
         onClearFilters={clearSharesFilters}
         onLoadShares={loadShares}
@@ -430,7 +440,8 @@
   {detailLoading}
   {downloadingHash}
   {statusUpdatingId}
-  {getStatusBadgeVariant}
+  {getFileStatusBadgeVariant}
+  {getShareStatusBadgeVariant}
   onPreview={handlePreview}
   onDownload={handleDownload}
   onUpdateStatus={handleUpdateStatus}

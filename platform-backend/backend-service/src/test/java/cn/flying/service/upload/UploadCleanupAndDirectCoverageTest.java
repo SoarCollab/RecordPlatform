@@ -133,6 +133,11 @@ class UploadCleanupAndDirectCoverageTest {
             RLock acquired = realSupport.acquireAsyncChunkFinalizationLock("cid-1", 0);
             assertThat(acquired).isSameAs(lock);
 
+            // Exhausted lock retries -> RetryableException
+            when(lock.tryLock(anyLong(), any(TimeUnit.class))).thenReturn(false);
+            assertThatThrownBy(() -> realSupport.acquireAsyncChunkFinalizationLock("cid-1", 1))
+                    .isInstanceOf(RetryableException.class);
+
             // Null lock -> RetryableException
             when(redissonClient.getLock(anyString())).thenReturn(null);
             assertThatThrownBy(() -> realSupport.acquireAsyncChunkFinalizationLock("cid-1", 0))

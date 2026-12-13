@@ -288,15 +288,25 @@ export async function executeStreamingDownload(
 
     const sink = await createFileSystemDownloadSink(fileHandle);
     metricsTracker = new DownloadMetricsTracker();
-    const metrics = await transferDownloadParts(
-      task,
-      fetched,
-      sink,
-      metricsTracker,
-      abortController.signal,
-      "streaming",
-      ctx,
-    );
+    let metrics: Awaited<ReturnType<typeof transferDownloadParts>>;
+    try {
+      metrics = await transferDownloadParts(
+        task,
+        fetched,
+        sink,
+        metricsTracker,
+        abortController.signal,
+        "streaming",
+        ctx,
+      );
+    } catch (transferError) {
+      try {
+        await sink.abort(transferError);
+      } catch {
+        // Preserve primary transfer error if sink was already aborted inside streamChunksToSink.
+      }
+      throw transferError;
+    }
 
     ctx.updateTask(task.id, {
       status: "completed",

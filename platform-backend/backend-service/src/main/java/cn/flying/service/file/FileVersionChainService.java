@@ -111,7 +111,9 @@ public class FileVersionChainService {
                 .setParentVersionId(parentFile.getId())
                 .setIsLatest(1)
                 .setVersionGroupId(versionGroupId);
-        repo.save(newVersion);
+        if (!repo.save(newVersion)) {
+            throw new GeneralException(ResultEnum.FAIL, "创建新版本失败");
+        }
 
         return newVersion;
     }

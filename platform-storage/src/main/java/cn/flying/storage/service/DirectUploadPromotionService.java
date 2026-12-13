@@ -40,7 +40,6 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -55,13 +54,8 @@ public class DirectUploadPromotionService {
     private static final int CLEANUP_DELETE_ATTEMPTS = 3;
     private static final long CLEANUP_DELETE_BACKOFF_MILLIS = 50L;
     private static final Logger log = LoggerFactory.getLogger(DirectUploadPromotionService.class);
-    private static final int MAX_DIRECT_UPLOAD_ETAG_LENGTH = 255;
     private static final Pattern PHYSICAL_STORAGE_ID_PATTERN =
             Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$");
-
-    @SuppressWarnings("unused") // Retained for test observability of cancelled stream-abort tasks
-    private static final ScheduledThreadPoolExecutor DEADLINE_ABORT_SCHEDULER =
-            CrossEndpointStreamer.DEADLINE_ABORT_SCHEDULER;
 
     private final S3ClientManager clientManager;
     private final S3Monitor s3Monitor;
@@ -96,7 +90,9 @@ public class DirectUploadPromotionService {
             DirectUploadPromotionReceiptStore receiptStore,
             DirectUploadOperationIntentStore operationIntentStore,
             @Qualifier("storageUploadExecutor") ExecutorService uploadExecutor,
-            MeterRegistry meterRegistry
+            MeterRegistry meterRegistry,
+            CrossEndpointStreamer crossEndpointStreamer,
+            SameEndpointCopier sameEndpointCopier
     ) {
         this.clientManager = clientManager;
         this.s3Monitor = s3Monitor;
@@ -109,10 +105,8 @@ public class DirectUploadPromotionService {
         this.operationIntentStore = operationIntentStore;
         this.uploadExecutor = uploadExecutor;
         this.meterRegistry = meterRegistry;
-        this.crossEndpointStreamer = new CrossEndpointStreamer(
-                storageProperties, operationIntentStore, meterRegistry);
-        this.sameEndpointCopier = new SameEndpointCopier(
-                storageProperties, operationIntentStore, meterRegistry, this.crossEndpointStreamer);
+        this.crossEndpointStreamer = crossEndpointStreamer;
+        this.sameEndpointCopier = sameEndpointCopier;
     }
 
     /**
@@ -723,7 +717,7 @@ public class DirectUploadPromotionService {
     }
 
     private boolean isSafeProviderEtag(String eTag) {
-        if (eTag == null || eTag.length() < 1 || eTag.length() > MAX_DIRECT_UPLOAD_ETAG_LENGTH) {
+        if (eTag == null || eTag.length() < 1 || eTag.length() > DirectUploadTransferSupport.MAX_DIRECT_UPLOAD_ETAG_LENGTH) {
             return false;
         }
         for (int index = 0; index < eTag.length(); index++) {

@@ -4,17 +4,20 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.util.concurrent.TimeUnit;
 
 /**
  * Shared S3 bucket existence check and topology-revision-scoped Caffeine cache helper.
  */
-final class StorageBucketSupport {
+@Component
+class StorageBucketSupport {
 
     private static final Logger log = LoggerFactory.getLogger(StorageBucketSupport.class);
 
@@ -41,13 +44,18 @@ final class StorageBucketSupport {
         try {
             client.headBucket(HeadBucketRequest.builder().bucket(bucketName).build());
             bucketExistenceCache.put(cacheKey, true);
-        } catch (NoSuchBucketException e) {
+        } catch (S3Exception e) {
+            if (!(e instanceof NoSuchBucketException) && e.statusCode() != 404) {
+                throw new RuntimeException(
+                        "Failed to check/ensure bucket '" + bucketName + "' on node '" + nodeName + "': "
+                                + e.getMessage(),
+                        e);
+            }
             log.warn("Bucket '{}' does not exist on node '{}'; creating", bucketName, nodeName);
             try {
                 client.createBucket(CreateBucketRequest.builder().bucket(bucketName).build());
                 bucketExistenceCache.put(cacheKey, true);
             } catch (Exception createError) {
-                bucketExistenceCache.put(cacheKey, false);
                 throw new RuntimeException(
                         "Failed to create bucket '" + bucketName + "' on node '" + nodeName + "': "
                                 + createError.getMessage(),

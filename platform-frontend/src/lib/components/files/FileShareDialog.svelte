@@ -64,17 +64,18 @@
           <Label>分享类型</Label>
           <div class="flex gap-3">
             {#each [ShareType.PUBLIC, ShareType.PRIVATE] as type}
-              <button
+              <label
                 class="hover:bg-accent/50 flex flex-1 cursor-pointer items-start gap-3 rounded-lg border p-3 text-left transition-colors {shareType ===
                 type
                   ? 'border-primary bg-primary/5'
                   : ''}"
-                onclick={() => (shareType = type)}
               >
                 <input
                   type="radio"
                   name="share-type"
+                  value={type}
                   checked={shareType === type}
+                  onchange={() => (shareType = type)}
                   class="mt-0.5"
                 />
                 <div>
@@ -83,7 +84,7 @@
                     {ShareTypeDesc[type]}
                   </div>
                 </div>
-              </button>
+              </label>
             {/each}
           </div>
         </div>
