@@ -87,16 +87,17 @@ public final class TenantContext {
     }
 
     /**
-     * Clears tenant ID and isolation state from the active scoped frame and ThreadLocal fallback.
+     * Clears tenant ID and isolation state within the active scoped frame, or clears ThreadLocal
+     * fallback state when executing outside a {@link ScopedValue} scope.
      */
     public static void clear() {
         if (SCOPED_CONTEXT.isBound()) {
             SCOPED_OVERRIDE.set(new ScopedOverride(SCOPED_CONTEXT.get(), null, false));
         } else {
             SCOPED_OVERRIDE.remove();
+            TENANT_HOLDER.remove();
+            IGNORE_ISOLATION.remove();
         }
-        TENANT_HOLDER.remove();
-        IGNORE_ISOLATION.remove();
     }
 
     /**

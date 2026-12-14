@@ -425,7 +425,9 @@ class TenantContextTest {
                 return "ok";
             });
             assertThat(value).isEqualTo("ok");
-            // clear() inside scope also cleared ThreadLocal fallback so stale tenant never resurrects
+            // clear() inside a ScopedValue frame stays confined and restores the outer ThreadLocal tenant
+            assertThat(TenantContext.getTenantId()).isEqualTo(10L);
+            TenantContext.clear();
             assertThat(TenantContext.getTenantId()).isNull();
 
             assertThatThrownBy(() -> TenantContext.callWithContextChecked(30L, true, () -> {

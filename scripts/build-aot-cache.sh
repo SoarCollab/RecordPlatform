@@ -9,10 +9,13 @@ if [ "$#" -lt 1 ]; then
 fi
 
 APP_JAR="$1"
-OUTPUT_AOT="${2:-${APP_JAR%.jar}.aot}"
 shift
-if [ "$#" -gt 0 ]; then
+
+if [ "$#" -gt 0 ] && [[ "$1" != -* ]]; then
+  OUTPUT_AOT="$1"
   shift
+else
+  OUTPUT_AOT="${APP_JAR%.jar}.aot"
 fi
 
 if [ ! -f "$APP_JAR" ]; then
@@ -20,10 +23,22 @@ if [ ! -f "$APP_JAR" ]; then
   exit 1
 fi
 
+cleanup_partial() {
+  rm -f "$OUTPUT_AOT"
+}
+trap cleanup_partial ERR INT TERM
+
 echo "Training Project Leyden AOT cache: $APP_JAR -> $OUTPUT_AOT"
 java -Dspring.context.exit=onRefresh \
   -XX:AOTCacheOutput="$OUTPUT_AOT" \
   "$@" \
   -jar "$APP_JAR"
 
+if [ ! -s "$OUTPUT_AOT" ]; then
+  echo "AOT cache file was not produced: $OUTPUT_AOT" >&2
+  rm -f "$OUTPUT_AOT"
+  exit 1
+fi
+
+trap - ERR INT TERM
 echo "AOT cache generated at: $OUTPUT_AOT"

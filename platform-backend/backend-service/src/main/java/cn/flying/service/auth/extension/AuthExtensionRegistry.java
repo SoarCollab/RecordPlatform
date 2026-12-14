@@ -46,8 +46,11 @@ public class AuthExtensionRegistry {
         boolean oidcActive = sessionProperties.isOidcEnabled()
                 && oidcFederationProvider != null
                 && oidcFederationProvider.isEnabled();
-        List<AuthCapabilitiesVO.OidcProviderSummary> oidcProviders = oidcActive
-                ? oidcFederationProvider.listProviders(tenantId).stream()
+        List<TenantOidcFederationProvider.OidcProviderDescriptor> descriptors = oidcActive
+                ? oidcFederationProvider.listProviders(tenantId)
+                : null;
+        List<AuthCapabilitiesVO.OidcProviderSummary> oidcProviders = descriptors != null
+                ? descriptors.stream()
                 .map(descriptor -> new AuthCapabilitiesVO.OidcProviderSummary(
                         descriptor.providerId(),
                         descriptor.displayName(),

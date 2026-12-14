@@ -231,6 +231,10 @@ class RefreshTokenSessionServiceTest {
         assertThat(enabledCaps.isOidcEnabled()).isTrue();
         assertThat(enabledCaps.getOidcProviders()).hasSize(1);
         assertThat(enabledCaps.getOidcProviders().getFirst().getProviderId()).isEqualTo("okta-corp");
+
+        // Null SPI provider list degrades cleanly to empty list
+        when(oidcProvider.listProviders(2L)).thenReturn(null);
+        assertThat(enabledRegistry.describeCapabilities(2L).getOidcProviders()).isEmpty();
         assertThat(WebAuthnPasskeyProvider.PasskeyVerificationResult.rejected("disabled").verified()).isFalse();
         assertThat(Optional.empty()).isEmpty();
     }
