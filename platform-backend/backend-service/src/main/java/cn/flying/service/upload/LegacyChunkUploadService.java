@@ -472,9 +472,11 @@ public class LegacyChunkUploadService {
         if (state == null) {
             throw new GeneralException(ResultEnum.FILE_UPLOAD_ERROR, "上传会话状态不能为空");
         }
-        String configuredFormat = encryptionProperties == null
-                ? UploadSessionSupport.LEGACY_WRITER_FORMAT
-                : encryptionProperties.getWriterFormat();
+        if (encryptionProperties == null) {
+            applyLegacyV1EncryptionState(state);
+            return;
+        }
+        String configuredFormat = encryptionProperties.getWriterFormat();
         String format = configuredFormat == null || configuredFormat.isBlank()
                 ? UploadSessionSupport.FRAMED_WRITER_FORMAT
                 : configuredFormat.trim().toLowerCase(Locale.ROOT);
@@ -500,20 +502,24 @@ public class LegacyChunkUploadService {
             return;
         }
         if (UploadSessionSupport.LEGACY_WRITER_FORMAT.equals(format) || "legacy".equals(format)) {
-            state.setEncryptionRecoveryVersion(1);
-            state.setEncryptionFormatVersion(cn.flying.service.manifest.ChunkManifestEncryption.FORMAT_LEGACY_V1);
-            state.setEncryptionAlgorithmSuite(null);
-            state.setFileDataKey(null);
-            state.setFileNonce(null);
-            state.setFramePlainSize(null);
-            state.setKeyDerivation(null);
-            state.setNonceDerivation(null);
-            state.setAadSchema(null);
-            state.setTagSize(null);
+            applyLegacyV1EncryptionState(state);
             return;
         }
         throw new GeneralException(ResultEnum.PARAM_ERROR,
                 "不支持的普通上传 writer-format: " + configuredFormat);
+    }
+
+    private void applyLegacyV1EncryptionState(FileUploadState state) {
+        state.setEncryptionRecoveryVersion(1);
+        state.setEncryptionFormatVersion(cn.flying.service.manifest.ChunkManifestEncryption.FORMAT_LEGACY_V1);
+        state.setEncryptionAlgorithmSuite(null);
+        state.setFileDataKey(null);
+        state.setFileNonce(null);
+        state.setFramePlainSize(null);
+        state.setKeyDerivation(null);
+        state.setNonceDerivation(null);
+        state.setAadSchema(null);
+        state.setTagSize(null);
     }
 
     /**

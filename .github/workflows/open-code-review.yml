@@ -3,6 +3,7 @@ name: OpenCodeReview
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    # OpenCodeReview is advisory (not a required status check on main), so paths-ignore safely skips doc-only PRs.
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
@@ -24,7 +25,8 @@ jobs:
   code-review:
     name: OpenCodeReview
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Sized above review_task_timeout (10m) across multi-wave concurrency so large PRs post their sticky summary instead of getting cancelled
+    timeout-minutes: 45
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'flyingcoding' &&
@@ -57,14 +59,14 @@ jobs:
           language: 'Chinese'
           # Single LLM HTTP request timeout in seconds (3 minutes)
           llm_timeout: '180'
-          # Per-file/group concurrent task budget in integer minutes (12 minutes)
-          review_task_timeout: '12'
+          # Per-file/group concurrent task budget in integer minutes (10 minutes)
+          review_task_timeout: '10'
           # Single main-loop review round per group (cuts agentic rounds & token usage ~50% vs default 'medium')
           effort: 'low'
-          # Cap total tokens per run so oversized PRs stop gracefully (budget-only partial coverage exits 0) instead of hitting Ollama 429 quota
-          max_tokens_budget: '500000'
-          # Moderate concurrency to avoid burst 429 rate limits on ollama.com
-          review_concurrency: '2'
+          # Aggregate token cap (covers multi-group PRs while preventing runaway Ollama 429 quota exhaustion; budget-only cap posts partial coverage in the sticky summary and exits 0)
+          max_tokens_budget: '2000000'
+          # Moderate concurrency to balance multi-wave runtime and ollama.com rate limits
+          review_concurrency: '3'
           sticky_summary: 'true'
           incremental: 'true'
           checkpoint_range: 'true'

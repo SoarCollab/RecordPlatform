@@ -12,6 +12,7 @@
     "**/*.test.*",
     "**/*.spec.*",
     "**/generated/**",
-    "**/src/lib/api/generated.ts"
+    "**/src/lib/api/types/generated.ts",
+    "**/generated.ts"
   ]
 }
