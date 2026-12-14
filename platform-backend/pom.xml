@@ -12,7 +12,7 @@
     <name>RecordPlatform-backend</name>
     <description>存证平台后端服务</description>
     <properties>
-        <mybatis-plus-bom.version>3.5.18</mybatis-plus-bom.version>
+        <mybatis-plus-bom.version>3.5.19</mybatis-plus-bom.version>
         <backend-web.line-coverage.minimum>0.40</backend-web.line-coverage.minimum>
         <backend-service.line-coverage.minimum>0.45</backend-service.line-coverage.minimum>
         <backend-common.line-coverage.minimum>0.40</backend-common.line-coverage.minimum>
