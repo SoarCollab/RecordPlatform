@@ -91,11 +91,12 @@ Every write requires a canonical UUID `Idempotency-Key` and a nonblank `reason` 
 
 | Method | Endpoint | Description |
 |------|------|------|
+| GET | `/api/v1/auth/capabilities` | Discover session rollout mode and Passkey/OIDC extension capabilities |
 | POST | `/api/v1/auth/verification-codes` | Request email verification code |
 | POST | `/api/v1/auth/register` | Register user |
 | POST | `/api/v1/auth/password-resets/confirm` | Confirm password reset |
 | PUT | `/api/v1/auth/password-resets` | Execute password reset |
-| POST | `/api/v1/auth/tokens/refresh` | Refresh access token |
+| POST | `/api/v1/auth/tokens/refresh` | Refresh access token (supports `HttpOnly` refresh cookie rotation and `DUAL` compatibility) |
 | POST | `/api/v1/auth/tokens/sse` | Issue short-lived SSE token (JWT required) |
 
 > Login/logout are handled by Spring Security (non-controller endpoints): `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`

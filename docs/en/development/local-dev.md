@@ -4,7 +4,7 @@
 
 | Tool | Version | Notes |
 |------|---------|-------|
-| JDK | 21 (enforced `[21,22)`) | [Adoptium OpenJDK 21](https://adoptium.net/) |
+| JDK | 25 LTS (enforced `[25,26)`) | [Adoptium OpenJDK 25](https://adoptium.net/) |
 | Maven | 3.8+ | Build backend modules |
 | Node.js | 20+ | Frontend development |
 | pnpm | 10+ | Frontend package manager |
@@ -49,7 +49,7 @@ Required `.env` variables:
 ## IntelliJ IDEA Setup
 
 1. Import as Maven project (select repository root)
-2. Set Project SDK to JDK 21
+2. Set Project SDK to JDK 25
 3. Create run configurations for each service:
 
 | Service | Main Class | Active Profiles |

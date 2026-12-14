@@ -12,11 +12,16 @@
     type FileStatusFilter,
   } from "$utils/file-status-filter";
   import {
-    getFiles,
     deleteFile,
     createShare,
     getFileByHash,
   } from "$api/endpoints/files";
+  import { resolveAppQueryClient } from "$lib/queries/client";
+  import {
+    filesListQueryOptions,
+    invalidateFileQueries,
+  } from "$lib/queries/files";
+  import { m } from "$lib/i18n/locale.svelte";
   import { FileStatus, ShareType, type FileVO } from "$api/types";
   import { Button } from "$components/ui/button";
   import FileActiveUploadsBanner from "$components/files/FileActiveUploadsBanner.svelte";
@@ -29,6 +34,7 @@
   const notifications = useNotifications();
   const download = useDownload();
   const upload = useUpload();
+  const queryClient = resolveAppQueryClient();
 
   let files = $state<FileVO[]>([]);
   let loading = $state(true);
@@ -137,14 +143,19 @@
       loading = true;
     }
     try {
-      const result = await getFiles({
-        pageNum: targetPage,
-        pageSize,
-        keyword: keyword || undefined,
-        status: toFileStatusQuery(statusFilter),
-        startTime: toQueryDateTime(startTime),
-        endTime: toQueryDateTime(endTime),
-      });
+      const result = await queryClient.fetchQuery(
+        filesListQueryOptions(
+          {
+            pageNum: targetPage,
+            pageSize,
+            keyword: keyword || undefined,
+            status: toFileStatusQuery(statusFilter),
+            startTime: toQueryDateTime(startTime),
+            endTime: toQueryDateTime(endTime),
+          },
+          { staleTime: 0 },
+        ),
+      );
       if (requestSeq !== loadRequestSeq) {
         return;
       }
@@ -339,6 +350,7 @@
     isDeleting = true;
     try {
       await deleteFile(deleteTarget.id);
+      await invalidateFileQueries(queryClient);
       notifications.success("删除成功");
       deleteDialogOpen = false;
       selectedFileIds = new Set(
@@ -439,7 +451,7 @@
 <div class="space-y-6">
   <div class="flex items-center justify-between">
     <div>
-      <h1 class="text-3xl font-bold tracking-tight">文件管理</h1>
+      <h1 class="text-3xl font-bold tracking-tight">{m.files_heading()}</h1>
       <p class="text-muted-foreground mt-1">管理您的存证文件</p>
     </div>
     <Button href="/upload">
@@ -456,7 +468,7 @@
           d="M12 4v16m8-8H4"
         />
       </svg>
-      上传文件
+      {m.files_upload_cta()}
     </Button>
   </div>
 

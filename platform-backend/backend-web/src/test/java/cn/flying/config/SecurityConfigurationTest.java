@@ -267,6 +267,96 @@ class SecurityConfigurationTest {
         verify(accountService).recordSuccessfulLogin(account);
     }
 
+    /** Verifies login sets HttpOnly refresh cookie and logout revokes family and clears cookie. */
+    @Test
+    void shouldIssueAndClearRefreshCookieOnLoginAndLogout() throws Exception {
+        SecurityConfiguration configuration = new SecurityConfiguration();
+        AccountService accountService = mock(AccountService.class);
+        AuthorizationStateService authorizationStateService = mock(AuthorizationStateService.class);
+        LoginSecurityService loginSecurityService = mock(LoginSecurityService.class);
+        JwtUtils jwtUtils = mock(JwtUtils.class);
+        cn.flying.service.auth.RefreshTokenSessionService refreshService =
+                mock(cn.flying.service.auth.RefreshTokenSessionService.class);
+        ReflectionTestUtils.setField(configuration, "service", accountService);
+        ReflectionTestUtils.setField(configuration, "authorizationStateService", authorizationStateService);
+        ReflectionTestUtils.setField(configuration, "loginSecurityService", loginSecurityService);
+        ReflectionTestUtils.setField(configuration, "utils", jwtUtils);
+        ReflectionTestUtils.setField(configuration, "refreshTokenSessionService", refreshService);
+
+        Account account = new Account();
+        account.setId(1L);
+        account.setTenantId(1L);
+        account.setUsername("operator");
+        account.setRole("user");
+        account.setAuthVersion(0L);
+        when(accountService.findAccountByNameOrEmail("operator")).thenReturn(account);
+        when(authorizationStateService.isLoginAuthorized(account)).thenReturn(true);
+        when(refreshService.isCookieSessionEnabled()).thenReturn(true);
+        when(refreshService.accessTokenTtl()).thenReturn(java.time.Duration.ofMinutes(15));
+        Date shortExp = new Date(1700000900000L);
+        when(jwtUtils.expireTime(java.time.Duration.ofMinutes(15))).thenReturn(shortExp);
+        when(jwtUtils.createAccessJwt(1L, 1L, "operator", "user", 0L, shortExp)).thenReturn("short-jwt");
+        org.springframework.http.ResponseCookie issuedCookie =
+                org.springframework.http.ResponseCookie.from("rp_refresh_token", "refresh-1")
+                        .httpOnly(true).sameSite("Lax").path("/record-platform/api/v1/auth").build();
+        when(refreshService.issueFamily(account, "/record-platform")).thenReturn(
+                new cn.flying.service.auth.RefreshTokenSessionService.IssuedRefreshSession("fam-1", "refresh-1", issuedCookie));
+
+        Authentication authentication = mock(Authentication.class);
+        when(authentication.getPrincipal()).thenReturn(User.withUsername("operator")
+                .password("unused").roles("user").build());
+        MockHttpServletRequest loginReq = new MockHttpServletRequest();
+        loginReq.setContextPath("/record-platform");
+        MockHttpServletResponse loginResp = new MockHttpServletResponse();
+        ReflectionTestUtils.invokeMethod(
+                configuration, "handleLoginSuccess", "operator", authentication, loginResp.getWriter(), loginReq, loginResp);
+
+        assertThat(loginResp.getContentAsString()).contains("\"token\":\"short-jwt\"");
+        assertThat(loginResp.getHeader("Set-Cookie")).contains("rp_refresh_token=refresh-1").contains("HttpOnly");
+
+        MockHttpServletRequest logoutReq = new MockHttpServletRequest();
+        logoutReq.setContextPath("/record-platform");
+        logoutReq.setCookies(new jakarta.servlet.http.Cookie("rp_refresh_token", "refresh-1"));
+        MockHttpServletResponse logoutResp = new MockHttpServletResponse();
+        when(refreshService.cookieName()).thenReturn("rp_refresh_token");
+        when(refreshService.revokeByRawToken("refresh-1")).thenReturn(true);
+        when(refreshService.buildClearCookie("/record-platform")).thenReturn(
+                org.springframework.http.ResponseCookie.from("rp_refresh_token", "")
+                        .httpOnly(true).maxAge(java.time.Duration.ZERO).path("/record-platform/api/v1/auth").build());
+
+        ReflectionTestUtils.invokeMethod(configuration, "onLogoutSuccess", logoutReq, logoutResp, authentication);
+        assertThat(logoutResp.getContentAsString()).contains("\"code\":" + ResultEnum.SUCCESS.getCode());
+        assertThat(logoutResp.getHeader("Set-Cookie")).contains("Max-Age=0");
+
+        // Fail closed with 503 when refresh family issuance or revocation throws
+        when(refreshService.issueFamily(account, "/record-platform"))
+                .thenThrow(new IllegalStateException("redis down"));
+        MockHttpServletResponse failedLoginResp = new MockHttpServletResponse();
+        ReflectionTestUtils.invokeMethod(
+                configuration, "handleLoginSuccess", "operator", authentication, failedLoginResp.getWriter(), loginReq, failedLoginResp);
+        assertThat(failedLoginResp.getStatus()).isEqualTo(503);
+        assertThat(failedLoginResp.getContentAsString()).contains("\"code\":" + ResultEnum.SERVICE_UNAVAILABLE.getCode());
+
+        MockHttpServletRequest headerLogoutReq = new MockHttpServletRequest();
+        headerLogoutReq.setContextPath("/record-platform");
+        headerLogoutReq.addHeader("Cookie", "rp_refresh_token=refresh-err");
+        when(refreshService.extractRefreshCookieHeader("rp_refresh_token=refresh-err")).thenReturn("refresh-err");
+        when(refreshService.revokeByRawToken("refresh-err")).thenThrow(new IllegalStateException("redis down"));
+        MockHttpServletResponse failedLogoutResp = new MockHttpServletResponse();
+        ReflectionTestUtils.invokeMethod(configuration, "onLogoutSuccess", headerLogoutReq, failedLogoutResp, authentication);
+        assertThat(failedLogoutResp.getStatus()).isEqualTo(503);
+        assertThat(failedLogoutResp.getContentAsString()).contains("\"code\":" + ResultEnum.SERVICE_UNAVAILABLE.getCode());
+
+        // Logout with neither valid JWT nor refresh cookie returns expired token error
+        MockHttpServletRequest emptyLogoutReq = new MockHttpServletRequest();
+        emptyLogoutReq.setContextPath("/record-platform");
+        when(refreshService.extractRefreshCookieHeader(null)).thenReturn(null);
+        MockHttpServletResponse emptyLogoutResp = new MockHttpServletResponse();
+        ReflectionTestUtils.invokeMethod(configuration, "onLogoutSuccess", emptyLogoutReq, emptyLogoutResp, authentication);
+        assertThat(emptyLogoutResp.getContentAsString())
+                .contains("\"code\":" + ResultEnum.PERMISSION_TOKEN_EXPIRED.getCode());
+    }
+
     /** Invokes the private login-success handler with a writable mock servlet response. */
     private MockHttpServletResponse invokeLoginSuccess(
             SecurityConfiguration configuration,

@@ -17,13 +17,17 @@ import cn.flying.service.AccountService;
 import cn.flying.service.LoginSecurityService;
 import cn.flying.service.PermissionService;
 import cn.flying.service.auth.AuthorizationStateService;
+import cn.flying.service.auth.RefreshTokenSessionService;
 import tools.jackson.databind.json.JsonMapper;
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -85,6 +89,9 @@ public class SecurityConfiguration {
     @Resource
     AuthorizationStateService authorizationStateService;
 
+    @Autowired(required = false)
+    RefreshTokenSessionService refreshTokenSessionService;
+
     /**
      * 针对于 SpringSecurity 6 的新版配置方法
      * @param http 配置器
@@ -123,13 +130,15 @@ public class SecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/v1/public/proof-keys/*/versions/*").permitAll()
                         .requestMatchers("/api/v1/images/download/images/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/shares/*/info").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/auth/capabilities").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/tokens/refresh").permitAll()
                         // Narrow authentication endpoints shared by tenant and platform identities.
                         .requestMatchers(HttpMethod.GET, "/api/v1/users/info").hasAnyRole(
                                 UserRole.ROLE_DEFAULT.getRole(),
                                 UserRole.ROLE_ADMINISTER.getRole(),
                                 UserRole.ROLE_MONITOR.getRole(),
                                 UserRole.ROLE_PLATFORM_ADMIN.getRole())
-                        .requestMatchers("/api/v1/auth/tokens/refresh", "/api/v1/auth/logout").hasAnyRole(
+                        .requestMatchers("/api/v1/auth/logout").hasAnyRole(
                                 UserRole.ROLE_DEFAULT.getRole(),
                                 UserRole.ROLE_ADMINISTER.getRole(),
                                 UserRole.ROLE_MONITOR.getRole(),
@@ -252,7 +261,7 @@ public class SecurityConfiguration {
 
         if (exceptionOrAuthentication instanceof Authentication authentication) {
             response.setStatus(HttpServletResponse.SC_OK);
-            handleLoginSuccess(username, authentication, writer, request);
+            handleLoginSuccess(username, authentication, writer, request, response);
         }
     }
 
@@ -304,10 +313,21 @@ public class SecurityConfiguration {
     }
 
     /**
-     * 处理登录成功
+     * 处理登录成功（兼容仅提供 writer 与 request 的单元测试入口）。
      * 注意：租户ID由请求头 X-Tenant-ID 提供，TenantFilter 已设置到 TenantContext
      */
     private void handleLoginSuccess(String username, Authentication authentication, PrintWriter writer, HttpServletRequest request) throws IOException {
+        handleLoginSuccess(username, authentication, writer, request, null);
+    }
+
+    /**
+     * 处理登录成功，并在启用 Cookie 会话模式时签发短期访问令牌与 HttpOnly 轮换刷新 Cookie。
+     */
+    private void handleLoginSuccess(String username,
+                                    Authentication authentication,
+                                    PrintWriter writer,
+                                    HttpServletRequest request,
+                                    HttpServletResponse response) throws IOException {
         User user = (User) authentication.getPrincipal();
         Account account = service.findAccountByNameOrEmail(user.getUsername());
 
@@ -331,17 +351,41 @@ public class SecurityConfiguration {
         // 确保使用Long类型的用户ID
         Long userId = account.getId();
         Long authVersion = account.getAuthVersion();
-        String jwt = utils.createJwt(user, account.getUsername(), userId, account.getTenantId(), authVersion);
+        boolean issueCookieSession = refreshTokenSessionService != null
+                && refreshTokenSessionService.isCookieSessionEnabled()
+                && response != null;
+        java.util.Date accessExpire = issueCookieSession
+                ? utils.expireTime(refreshTokenSessionService.accessTokenTtl())
+                : utils.expireTime();
+        String jwt = issueCookieSession
+                ? utils.createAccessJwt(
+                        userId, account.getTenantId(), account.getUsername(), account.getRole(), authVersion, accessExpire)
+                : utils.createJwt(user, account.getUsername(), userId, account.getTenantId(), authVersion);
 
-        if(jwt == null) {
+        if (jwt == null) {
             writer.write(Result.error(ResultEnum.PERMISSION_LIMIT, tracePayload(request, null)).toJson());
-        } else {
-            service.recordSuccessfulLogin(account);
-            AuthorizeVO vo = account.asViewObject(AuthorizeVO.class, o -> o.setToken(jwt));
-            vo.setScope(UserRole.getRole(account.getRole()).scope());
-            vo.setExpire(utils.expireTime());
-            writer.write(Result.success(vo).toJson());
+            return;
         }
+
+        if (issueCookieSession) {
+            try {
+                RefreshTokenSessionService.IssuedRefreshSession refreshSession =
+                        refreshTokenSessionService.issueFamily(account, request.getContextPath());
+                response.addHeader(HttpHeaders.SET_COOKIE, refreshSession.cookie().toString());
+            } catch (RuntimeException exception) {
+                log.error("Refresh session issuance unavailable: exceptionType={}",
+                        exception.getClass().getSimpleName());
+                response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                writer.write(Result.error(ResultEnum.SERVICE_UNAVAILABLE, tracePayload(request, null)).toJson());
+                return;
+            }
+        }
+
+        service.recordSuccessfulLogin(account);
+        AuthorizeVO vo = account.asViewObject(AuthorizeVO.class, o -> o.setToken(jwt));
+        vo.setScope(UserRole.getRole(account.getRole()).scope());
+        vo.setExpire(accessExpire);
+        writer.write(Result.success(vo).toJson());
     }
 
     /**
@@ -374,11 +418,47 @@ public class SecurityConfiguration {
         response.setContentType("application/json;charset=utf-8");
         PrintWriter writer = response.getWriter();
         String authorization = request.getHeader("Authorization");
-        if(utils.invalidateJwt(authorization)) {
+        boolean jwtInvalidated = authorization != null && utils.invalidateJwt(authorization);
+        boolean refreshRevoked = false;
+        if (refreshTokenSessionService != null && refreshTokenSessionService.isCookieSessionEnabled()) {
+            String rawRefreshCookie = extractRefreshCookie(request);
+            if (rawRefreshCookie != null) {
+                try {
+                    refreshRevoked = refreshTokenSessionService.revokeByRawToken(rawRefreshCookie);
+                } catch (RuntimeException exception) {
+                    log.error("Failed to revoke refresh token family during logout: exceptionType={}",
+                            exception.getClass().getSimpleName());
+                    response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                    writer.write(Result.error(ResultEnum.SERVICE_UNAVAILABLE, tracePayload(request, null)).toJson());
+                    return;
+                }
+            }
+            response.addHeader(
+                    HttpHeaders.SET_COOKIE,
+                    refreshTokenSessionService.buildClearCookie(request.getContextPath()).toString());
+        }
+        if (jwtInvalidated || refreshRevoked) {
             writer.write(Result.success("退出登录成功").toJson());
             return;
         }
         writer.write(Result.error(ResultEnum.PERMISSION_TOKEN_EXPIRED, tracePayload(request, null)).toJson());
+    }
+
+    private String extractRefreshCookie(HttpServletRequest request) {
+        if (request == null || refreshTokenSessionService == null) {
+            return null;
+        }
+        Cookie[] cookies = request.getCookies();
+        String cookieName = refreshTokenSessionService.cookieName();
+        if (cookies != null && cookieName != null) {
+            for (Cookie cookie : cookies) {
+                if (cookie != null && cookieName.equals(cookie.getName())
+                        && cookie.getValue() != null && !cookie.getValue().isBlank()) {
+                    return cookie.getValue().trim();
+                }
+            }
+        }
+        return refreshTokenSessionService.extractRefreshCookieHeader(request.getHeader(HttpHeaders.COOKIE));
     }
 
     /**

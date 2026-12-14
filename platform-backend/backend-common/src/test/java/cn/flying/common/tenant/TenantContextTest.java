@@ -375,5 +375,67 @@ class TenantContextTest {
             // Other thread should not inherit context
             assertThat(otherThreadTenant).isNull();
         }
+
+        @Test
+        @DisplayName("should bind ScopedValue on virtual threads and isolate nested scopes without leakage")
+        void scopedValue_virtualThreadPropagationAndNestedRestoration() throws Exception {
+            assertThat(TenantContext.isScopedValueBound()).isFalse();
+
+            try (ExecutorService vte = Executors.newVirtualThreadPerTaskExecutor()) {
+                Future<String> future = vte.submit(() -> TenantContext.callWithContext(42L, false, () -> {
+                    assertThat(TenantContext.isScopedValueBound()).isTrue();
+                    assertThat(TenantContext.getTenantId()).isEqualTo(42L);
+                    assertThat(TenantContext.isIgnoreIsolation()).isFalse();
+
+                    String nested = TenantContext.callWithTenantIsolation(99L, () -> {
+                        assertThat(TenantContext.getTenantId()).isEqualTo(99L);
+                        // Imperative mutation inside inner scope stays confined to inner frame
+                        TenantContext.setIgnoreIsolation(true);
+                        assertThat(TenantContext.isIgnoreIsolation()).isTrue();
+                        return "inner:" + TenantContext.getTenantId();
+                    });
+
+                    // Outer ScopedValue frame automatically preserved
+                    assertThat(TenantContext.getTenantId()).isEqualTo(42L);
+                    assertThat(TenantContext.isIgnoreIsolation()).isFalse();
+                    return nested + "|outer:" + TenantContext.getTenantId();
+                }));
+
+                assertThat(future.get(5, TimeUnit.SECONDS)).isEqualTo("inner:99|outer:42");
+            }
+
+            assertThat(TenantContext.isScopedValueBound()).isFalse();
+            assertThat(TenantContext.getTenantId()).isNull();
+        }
+
+        @Test
+        @DisplayName("should isolate scoped overrides, clear both channels, and propagate checked exceptions")
+        void scopedValue_overridesClearAndCheckedAction() throws Exception {
+            TenantContext.setTenantId(10L);
+            String value = TenantContext.callWithContextChecked(20L, false, () -> {
+                assertThat(TenantContext.getTenantId()).isEqualTo(20L);
+                TenantContext.setTenantId(21L);
+                assertThat(TenantContext.getTenantId()).isEqualTo(21L);
+                TenantContext.setIgnoreIsolation(true);
+                assertThat(TenantContext.isIgnoreIsolation()).isTrue();
+                TenantContext.clearIgnoreIsolation();
+                assertThat(TenantContext.isIgnoreIsolation()).isFalse();
+                TenantContext.clear();
+                assertThat(TenantContext.getTenantId()).isNull();
+                return "ok";
+            });
+            assertThat(value).isEqualTo("ok");
+            // clear() inside a ScopedValue frame stays confined and restores the outer ThreadLocal tenant
+            assertThat(TenantContext.getTenantId()).isEqualTo(10L);
+            TenantContext.clear();
+            assertThat(TenantContext.getTenantId()).isNull();
+
+            assertThatThrownBy(() -> TenantContext.callWithContextChecked(30L, true, () -> {
+                assertThat(TenantContext.getTenantId()).isEqualTo(30L);
+                assertThat(TenantContext.isIgnoreIsolation()).isTrue();
+                throw new java.io.IOException("checked boom");
+            })).isInstanceOf(java.io.IOException.class).hasMessage("checked boom");
+            assertThat(TenantContext.isScopedValueBound()).isFalse();
+        }
     }
 }

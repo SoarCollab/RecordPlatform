@@ -4,12 +4,14 @@ import {
   createApiClient,
   setToken,
   clearToken,
+  wasRememberMeSelected,
   beginCredentialChange,
   getCredentialSnapshot,
   isCurrentCredential,
 } from "../client";
 import { ResultCode } from "../types/common";
 import type {
+  AuthCapabilitiesVO,
   AuthScope,
   AuthorizeVO,
   AccountVO,
@@ -140,6 +142,8 @@ export async function updateUser(data: UpdateUserRequest): Promise<AccountVO> {
   return api.put<AccountVO>("/users/info", data);
 }
 
+let silentRefreshInFlight: Promise<RefreshTokenVO | null> | null = null;
+
 /**
  * 刷新 Token。
  *
@@ -158,6 +162,62 @@ export async function refreshToken(): Promise<RefreshTokenVO> {
   validateCredentials(result);
   setToken(result.token, result.expire, snapshot.rememberMe, snapshot.scope);
   return result;
+}
+
+/**
+ * Single-flight silent session bootstrap via HttpOnly refresh cookie after page reload.
+ *
+ * @param scopeHint non-sensitive persisted scope hint ("tenant" | "platform")
+ * @returns fresh short-lived access token metadata, or null when no valid refresh cookie exists
+ */
+export async function silentRefreshSession(
+  scopeHint: AuthScope | null = "tenant",
+): Promise<RefreshTokenVO | null> {
+  if (silentRefreshInFlight) {
+    return silentRefreshInFlight;
+  }
+  const resolvedScope: AuthScope =
+    scopeHint === "platform" ? "platform" : "tenant";
+  const snapshot = getCredentialSnapshot();
+  const task = (async () => {
+    try {
+      const result = await scopedTransport(resolvedScope).post<RefreshTokenVO>(
+        `${BASE}/tokens/refresh`,
+        undefined,
+        { skipAuth: true, retries: 0 },
+      );
+      if (!isCurrentCredential(snapshot)) {
+        return null;
+      }
+      validateCredentials(result);
+      setToken(
+        result.token,
+        result.expire,
+        wasRememberMeSelected(),
+        resolvedScope,
+      );
+      return result;
+    } catch {
+      if (isCurrentCredential(snapshot)) {
+        clearToken();
+      }
+      return null;
+    } finally {
+      silentRefreshInFlight = null;
+    }
+  })();
+  silentRefreshInFlight = task;
+  return task;
+}
+
+/**
+ * Discover tenant authentication session mode and extension capabilities (Passkey / OIDC).
+ */
+export async function getAuthCapabilities(): Promise<AuthCapabilitiesVO> {
+  return api.get<AuthCapabilitiesVO>(`${BASE}/capabilities`, {
+    skipAuth: true,
+    retries: 0,
+  });
 }
 
 /**

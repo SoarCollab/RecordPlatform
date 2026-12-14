@@ -27,16 +27,16 @@
 | 指标 | 当前值 | 自动校验来源 |
 | --- | ---: | --- |
 | REST 控制器 | 40 | `platform-backend/backend-web/src/main/java` |
-| 后端服务类 | 249 | `platform-backend/backend-service/src/main/java` |
-| 后端测试文件 | 259 | `platform-backend/**/src/test/java` |
+| 后端服务类 | 258 | `platform-backend/backend-service/src/main/java` |
+| 后端测试文件 | 262 | `platform-backend/**/src/test/java` |
 | 数据库迁移 | 43（V1.0.0 ~ V1.24.0） | `platform-backend/backend-web/src/main/resources/db/migration` |
 | 核心工作流 | 5 | `test.yml`、`perf-smoke.yml`、`docs.yml`、`security-poc.yml`、`docs-consistency.yml` |
 
 | 组件 | 当前基线 | 演进原则 |
 | --- | --- | --- |
-| Java | 21 LTS | 新 LTS 先验证构建、容器和依赖兼容性 |
+| Java | 25 LTS | 已升级至 JDK 25 LTS（JEP 491/496/497/506 + Project Leyden AOT 缓存） |
 | Spring Boot | 4.1.2 | 已完成 Boot 4 迁移（Jackson 3 / 模块化包名 / Dubbo 3.3.7） |
-| Dubbo | 3.3.6 Triple | 保持 consumer/provider 契约兼容 |
+| Dubbo | 3.3.7 Triple | 保持 consumer/provider 契约兼容 |
 | Svelte | 5.57+ | 使用稳定 Runes API |
 | SvelteKit | 3.1+ | 与前端 lockfile 同步验证 |
 | Vite | 8.3+ | 应用与文档站分别以各自 `package.json`/lockfile 为准 |

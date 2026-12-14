@@ -56,6 +56,13 @@ export default tseslint.config(
     },
   },
   {
-    ignores: ["build/", ".svelte-kit/", "dist/", "node_modules/", "coverage/"],
+    ignores: [
+      "build/",
+      ".svelte-kit/",
+      "dist/",
+      "node_modules/",
+      "coverage/",
+      "src/lib/paraglide/",
+    ],
   },
 );

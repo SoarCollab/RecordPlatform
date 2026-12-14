@@ -56,4 +56,10 @@ public final class Const {
     // Current authorization state cache
     public final static String AUTH_ACCOUNT_STATE_PREFIX = "auth:account:";
     public final static String AUTH_TENANT_STATE_PREFIX = "auth:tenant:";
+
+    // Refresh token rotation & family reuse tracking
+    public final static String REFRESH_TOKEN_PREFIX = "auth:refresh:token:";
+    public final static String REFRESH_FAMILY_PREFIX = "auth:refresh:family:";
+    public final static String REFRESH_FAMILY_REVOKED_PREFIX = "auth:refresh:family:revoked:";
+    public final static String DEFAULT_REFRESH_COOKIE_NAME = "rp_refresh_token";
 }

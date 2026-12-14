@@ -1,0 +1,23 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "app_name": "RecordPlatform",
+  "nav_dashboard": "工作台",
+  "nav_files": "我的文件",
+  "nav_upload": "上传文件",
+  "nav_shares": "我的分享",
+  "nav_friends": "好友",
+  "nav_messages": "消息",
+  "nav_settings": "设置",
+  "nav_platform": "平台控制面",
+  "nav_admin_files": "文件治理",
+  "auth_login_title": "登录 RecordPlatform",
+  "auth_logout": "退出登录",
+  "auth_session_cookie_badge": "HttpOnly 轮换会话保护",
+  "files_heading": "文件管理",
+  "files_upload_cta": "上传文件",
+  "files_refresh_cta": "刷新列表",
+  "files_empty_state": "暂无文件记录",
+  "locale_toggle_label": "切换语言",
+  "locale_zh": "中文",
+  "locale_en": "English"
+}

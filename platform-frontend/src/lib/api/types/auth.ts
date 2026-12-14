@@ -106,3 +106,25 @@ export interface RefreshTokenVO {
   token: string;
   expire: string; // ISO datetime
 }
+
+/**
+ * OIDC identity provider summary
+ * @see AuthCapabilitiesVO.java
+ */
+export interface OidcProviderSummary {
+  providerId: string;
+  displayName: string;
+  authorizationEndpoint: string;
+}
+
+/**
+ * Auth capability discovery response
+ * @see AuthCapabilitiesVO.java
+ */
+export interface AuthCapabilitiesVO {
+  sessionMode: "DUAL" | "COOKIE" | "LEGACY" | string;
+  refreshCookieEnabled: boolean;
+  passkeyEnabled: boolean;
+  oidcEnabled: boolean;
+  oidcProviders: OidcProviderSummary[];
+}

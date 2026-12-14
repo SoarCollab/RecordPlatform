@@ -46,6 +46,8 @@ export default defineConfig({
       exclude: [
         "src/lib/api/types/**",
         "src/lib/components/ui/**",
+        "src/lib/paraglide/**",
+        "src/lib/workers/**",
         "**/*.d.ts",
         "**/index.ts",
         "**/*.test.ts",

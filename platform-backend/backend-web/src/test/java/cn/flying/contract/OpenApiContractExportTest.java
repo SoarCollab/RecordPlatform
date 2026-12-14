@@ -84,6 +84,8 @@ import cn.flying.service.proof.signed.SignedProofArchiveService;
 import cn.flying.service.proof.signed.ProofSigningProviderRegistry;
 import cn.flying.service.sse.SseEmitterManager;
 import cn.flying.service.auth.AuthorizationStateService;
+import cn.flying.service.auth.RefreshTokenSessionService;
+import cn.flying.service.auth.extension.AuthExtensionRegistry;
 import cn.flying.service.admin.TenantInvitationService;
 import cn.flying.service.admin.TenantMemberCommandService;
 import cn.flying.service.admin.TenantMemberQueryService;
@@ -164,6 +166,12 @@ class OpenApiContractExportTest {
 
     @MockitoBean
     private AuthorizationStateService authorizationStateService;
+
+    @MockitoBean
+    private RefreshTokenSessionService refreshTokenSessionService;
+
+    @MockitoBean
+    private AuthExtensionRegistry authExtensionRegistry;
 
     @MockitoBean
     private ControllerUtils controllerUtils;

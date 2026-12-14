@@ -58,6 +58,9 @@ App.java
 /platform-frontend/node_modules/
 /platform-frontend/dist/
 /platform-frontend/coverage/
+/platform-frontend/output/
+/platform-frontend/project.inlang/cache/
+/platform-frontend/src/lib/paraglide/
 /platform-fisco/src/main/resources/conf/
 /platform-frontend/AGENTS.md
 .ace-tool/

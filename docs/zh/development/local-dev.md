@@ -4,7 +4,7 @@
 
 | 工具 | 版本 | 备注 |
 |------|------|------|
-| JDK | 21（enforced `[21,22)`） | [Adoptium OpenJDK 21](https://adoptium.net/) |
+| JDK | 25 LTS（enforced `[25,26)`） | [Adoptium OpenJDK 25](https://adoptium.net/) |
 | Maven | 3.8+ | 构建后端模块 |
 | Node.js | 20+ | 前端开发 |
 | pnpm | 10+ | 前端包管理器 |
@@ -49,7 +49,7 @@ cp .env.example .env
 ## IntelliJ IDEA 配置
 
 1. 以 Maven 项目导入（选择仓库根目录）
-2. 设置 Project SDK 为 JDK 21
+2. 设置 Project SDK 为 JDK 25
 3. 为各服务创建运行配置：
 
 | 服务 | Main Class | Active Profiles |

@@ -7,6 +7,7 @@ import type {
   FileDownloadPartVO,
 } from "$api/types";
 import type { DownloadSink } from "./downloadSink";
+import { getCryptoWorkerPool } from "./cryptoWorkerPool";
 import { assertSha256, createSha256, decodeBase64 } from "./downloadIntegrity";
 import type { DownloadMetricsTracker } from "./downloadMetrics";
 import {
@@ -290,7 +291,7 @@ async function deriveFramedCryptoKeyMaterial(params: {
   }
 }
 
-/** 使用 WebCrypto 验证并解密单个 AES-256-GCM frame。 */
+/** 使用专用 CryptoWorkerPool（降级到主线程 WebCrypto）验证并解密单个 AES-256-GCM frame。 */
 async function decryptFrame(params: {
   ciphertext: Uint8Array;
   fileDek: CryptoKey;
@@ -298,6 +299,30 @@ async function decryptFrame(params: {
   frameIndex: number;
   plainLength: number;
 }): Promise<Uint8Array> {
+  const workerPool = getCryptoWorkerPool();
+  if (workerPool.isWorkerModeAvailable()) {
+    try {
+      const decrypted = await workerPool.decryptFramedFrame({
+        fileDek: params.fileDek,
+        fileNonce: params.header.fileNonce,
+        chunkIndex: params.header.chunkIndex,
+        chunkCount: params.header.chunkCount,
+        frameIndex: params.frameIndex,
+        frameCount: params.header.frameCount,
+        plainLength: params.plainLength,
+        chunkPlainSize: params.header.chunkPlainSize,
+        ciphertext: params.ciphertext,
+      });
+      if (decrypted) {
+        return decrypted;
+      }
+    } catch {
+      throw new Error(
+        `framed AEAD 分片 ${params.header.chunkIndex} frame ${params.frameIndex} 认证失败`,
+      );
+    }
+  }
+
   const material = await deriveFramedCryptoKeyMaterial({
     fileDek: params.fileDek,
     fileNonce: params.header.fileNonce,

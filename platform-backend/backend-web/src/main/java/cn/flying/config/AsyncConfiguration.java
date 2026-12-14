@@ -44,9 +44,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class AsyncConfiguration {
 
     /**
-     * MDC 和租户上下文传递装饰器。
-     * 捕获父线程的 MDC 和 TenantContext（包括 tenantId 和 ignoreIsolation），
-     * 在子线程执行前恢复，执行后清理。
+     * MDC and TenantContext propagation decorator using JDK 25 {@link ScopedValue}
+     * to avoid ThreadLocal retention on virtual threads.
      */
     @Bean
     public TaskDecorator contextPropagatingDecorator() {
@@ -54,28 +53,20 @@ public class AsyncConfiguration {
             @Override
             @NonNull
             public Runnable decorate(@NonNull Runnable runnable) {
-                // 捕获父线程上下文
                 Map<String, String> mdcContext = MDC.getCopyOfContextMap();
                 Long tenantId = TenantContext.getTenantId();
                 boolean ignoreIsolation = TenantContext.isIgnoreIsolation();
 
-                return () -> {
+                return () -> TenantContext.runWithContext(tenantId, ignoreIsolation, () -> {
                     try {
-                        // 恢复上下文到子线程
                         if (mdcContext != null) {
                             MDC.setContextMap(mdcContext);
                         }
-                        if (tenantId != null) {
-                            TenantContext.setTenantId(tenantId);
-                        }
-                        TenantContext.setIgnoreIsolation(ignoreIsolation);
                         runnable.run();
                     } finally {
-                        // 清理子线程上下文，防止线程复用时污染
                         MDC.clear();
-                        TenantContext.clear();
                     }
-                };
+                });
             }
         };
     }

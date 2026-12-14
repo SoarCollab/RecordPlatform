@@ -91,11 +91,12 @@ Authorization: Bearer <token>
 
 | 方法 | 端点 | 说明 |
 |------|------|------|
+| GET | `/api/v1/auth/capabilities` | 查询会话模式与 Passkey/OIDC 扩展能力 |
 | POST | `/api/v1/auth/verification-codes` | 请求邮件验证码 |
 | POST | `/api/v1/auth/register` | 用户注册 |
 | POST | `/api/v1/auth/password-resets/confirm` | 密码重置确认 |
 | PUT | `/api/v1/auth/password-resets` | 执行密码重置 |
-| POST | `/api/v1/auth/tokens/refresh` | 刷新访问令牌 |
+| POST | `/api/v1/auth/tokens/refresh` | 刷新访问令牌（支持 `HttpOnly` Refresh Cookie 轮换与 `DUAL` 兼容模式） |
 | POST | `/api/v1/auth/tokens/sse` | 获取 SSE 短期令牌（需 JWT） |
 
 > 登录/登出接口由 Spring Security 处理（非 Controller 直接声明）：`POST /api/v1/auth/login`、`POST /api/v1/auth/logout`

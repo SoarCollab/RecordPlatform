@@ -1,4 +1,5 @@
 import adapter from "@sveltejs/adapter-static";
+import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
@@ -23,6 +24,14 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [
+      paraglideVitePlugin({
+        project: "./project.inlang",
+        outdir: "./src/lib/paraglide",
+        strategy: ["localStorage", "globalVariable", "baseLocale"],
+        outputStructure: "locale-modules",
+        emitTsDeclarations: true,
+        disableAsyncLocalStorage: true,
+      }),
       tailwindcss(),
       sveltekit({
         preprocess: vitePreprocess(),
