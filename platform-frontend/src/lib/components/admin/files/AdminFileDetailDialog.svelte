@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import {
     AdminFileStatus,
     AdminShareStatusLabel,
@@ -289,8 +290,11 @@
               variant="destructive"
               onclick={() => {
                 if (selectedFile) {
-                  onForceDelete(selectedFile.id, selectedFile.fileName);
+                  const target = selectedFile;
                   open = false;
+                  void tick().then(() =>
+                    onForceDelete(target.id, target.fileName),
+                  );
                 }
               }}
             >

@@ -38,6 +38,11 @@
             </div>
             <div
               class="h-1.5 overflow-hidden rounded-full bg-blue-200 dark:bg-blue-900"
+              role="progressbar"
+              aria-label="{task.file.name} 上传进度"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={task.progress}
             >
               <div
                 class="h-full bg-blue-500 transition-all duration-300 dark:bg-blue-400"

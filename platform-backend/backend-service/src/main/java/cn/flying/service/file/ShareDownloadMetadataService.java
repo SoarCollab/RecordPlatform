@@ -530,7 +530,8 @@ public class ShareDownloadMetadataService {
     private File requireSharedOwnerFile(Long ownerId, String fileHash, FileRepositoryGateway repo) {
         LambdaQueryWrapper<File> wrapper = new LambdaQueryWrapper<File>()
                 .eq(File::getUid, ownerId)
-                .eq(File::getFileHash, fileHash);
+                .eq(File::getFileHash, fileHash)
+                .last("LIMIT 1");
         File file = repo.getOne(wrapper);
         if (file == null) {
             throw new GeneralException(ResultEnum.FAIL, "文件不存在");

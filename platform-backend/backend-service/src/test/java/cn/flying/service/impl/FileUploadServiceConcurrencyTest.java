@@ -101,7 +101,7 @@ class FileUploadServiceConcurrencyTest {
                 redisStateManager, mock(FileRemoteClient.class), support, cleanupService);
         LegacyChunkUploadService legacyService = new LegacyChunkUploadService(
                 redisStateManager, encryptionStrategyFactory, mock(FramedAeadWriter.class),
-                support, finalizationService, cleanupService);
+                support, cleanupService);
         EncryptionProperties encryptionProperties = mock(EncryptionProperties.class);
         lenient().when(encryptionProperties.getWriterFormat()).thenReturn("v1");
         // 让异步分片处理在测试中同步执行，避免线程池/时序不稳定
@@ -109,7 +109,6 @@ class FileUploadServiceConcurrencyTest {
                 (Executor) Runnable::run,
                 eventPublisher,
                 encryptionProperties,
-                support,
                 directSessionService,
                 finalizationService,
                 cleanupService,

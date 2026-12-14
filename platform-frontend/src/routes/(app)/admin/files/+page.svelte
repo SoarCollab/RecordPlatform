@@ -117,6 +117,15 @@
       });
       files = result.records;
       filesTotalPages = Math.max(1, Math.ceil(result.total / 20));
+      if (
+        result.records.length === 0 &&
+        result.total > 0 &&
+        filesPageNum > filesTotalPages
+      ) {
+        filesPageNum = filesTotalPages;
+        await loadFiles();
+        return;
+      }
     } catch (err) {
       notifications.error(
         "加载失败",
@@ -142,6 +151,15 @@
       });
       shares = result.records;
       sharesTotalPages = Math.max(1, Math.ceil(result.total / 20));
+      if (
+        result.records.length === 0 &&
+        result.total > 0 &&
+        sharesPageNum > sharesTotalPages
+      ) {
+        sharesPageNum = sharesTotalPages;
+        await loadShares();
+        return;
+      }
     } catch (err) {
       notifications.error(
         "加载失败",

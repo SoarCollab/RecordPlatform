@@ -107,10 +107,15 @@ async function executeBatchItem(
       if (terminalTask?.status === "completed") {
         return { success: true, attempts };
       }
-      if (terminalTask?.status === "paused") {
+      if (
+        terminalTask?.status === "paused" ||
+        terminalTask?.status === "cancelled"
+      ) {
+        const defaultReason =
+          terminalTask.status === "paused" ? "下载已暂停" : "下载已取消";
         return {
           success: false,
-          reason: terminalTask.error ?? "下载已暂停",
+          reason: terminalTask.error ?? defaultReason,
           attempts,
         };
       }

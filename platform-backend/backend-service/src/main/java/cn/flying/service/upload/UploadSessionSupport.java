@@ -7,6 +7,7 @@ import cn.flying.common.exception.GeneralException;
 import cn.flying.common.exception.RetryableException;
 import cn.flying.common.tenant.TenantContext;
 import cn.flying.common.util.CommonUtils;
+import cn.flying.common.util.IdUtils;
 import cn.flying.common.util.JsonConverter;
 import cn.flying.dao.vo.file.FileUploadState;
 import cn.flying.platformapi.request.AbortDirectMultipartUploadRequest;
@@ -50,6 +51,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -125,6 +127,17 @@ public class UploadSessionSupport {
     private final RedissonClient redissonClient;
     private final FileRemoteClient fileRemoteClient;
     private final FramedManifestFinalizationService framedManifestFinalizationService;
+
+    private volatile Path uploadBaseDir = Paths.get(UPLOAD_BASE_DIR);
+    private volatile Path processedBaseDir = Paths.get(PROCESSED_BASE_DIR);
+
+    /**
+     * Overrides the upload and processed root directories (primarily for isolated filesystem tests).
+     */
+    public void setBaseDirectories(Path uploadBaseDir, Path processedBaseDir) {
+        this.uploadBaseDir = Objects.requireNonNull(uploadBaseDir, "uploadBaseDir must not be null");
+        this.processedBaseDir = Objects.requireNonNull(processedBaseDir, "processedBaseDir must not be null");
+    }
 
     /**
      * Represents the convergence decision for a durable database target prior to session deletion.
@@ -268,12 +281,51 @@ public class UploadSessionSupport {
      * Resolves the normalized raw-upload session directory with path-traversal enforcement.
      */
     public Path getUploadSessionDir(String suid, String clientId) {
-        Path base = Paths.get(UPLOAD_BASE_DIR).toAbsolutePath().normalize();
+        Path base = uploadBaseDir.toAbsolutePath().normalize();
         Path resolved = base.resolve(suid).resolve(clientId).normalize();
         if (!resolved.startsWith(base)) {
             throw new GeneralException(ResultEnum.PARAM_IS_INVALID);
         }
         return resolved;
+    }
+
+    /**
+     * Resolves a raw temporary directory string and verifies it stays strictly underneath the upload base directory.
+     */
+    public Path requireContainedUploadDirectory(String rawPath) throws IOException {
+        return requireContainedSessionDirectory(rawPath, uploadBaseDir);
+    }
+
+    /**
+     * Resolves a raw temporary directory string and verifies it stays strictly underneath the processed base directory.
+     */
+    public Path requireContainedProcessedDirectory(String rawPath) throws IOException {
+        return requireContainedSessionDirectory(rawPath, processedBaseDir);
+    }
+
+    /**
+     * Resolves a raw temporary directory string and verifies it stays strictly underneath {@code expectedBaseDir}.
+     */
+    public Path requireContainedSessionDirectory(String rawPath, String expectedBaseDir) throws IOException {
+        if (CommonUtils.isEmpty(expectedBaseDir)) {
+            throw new IOException("基础目录不能为空");
+        }
+        return requireContainedSessionDirectory(rawPath, Paths.get(expectedBaseDir));
+    }
+
+    /**
+     * Resolves a raw temporary directory string and verifies it stays strictly underneath {@code expectedBaseDir}.
+     */
+    public Path requireContainedSessionDirectory(String rawPath, Path expectedBaseDir) throws IOException {
+        if (CommonUtils.isEmpty(rawPath) || expectedBaseDir == null) {
+            throw new IOException("临时目录或基础目录不能为空");
+        }
+        Path base = expectedBaseDir.toAbsolutePath().normalize();
+        Path target = Paths.get(rawPath).toAbsolutePath().normalize();
+        if (!target.startsWith(base) || target.equals(base)) {
+            throw new IOException("拒绝访问越界临时目录: " + rawPath);
+        }
+        return target;
     }
 
     /**
@@ -302,7 +354,7 @@ public class UploadSessionSupport {
      * Resolves the normalized processed-chunk session directory with path-traversal enforcement.
      */
     public Path getProcessedSessionDir(String suid, String clientId) {
-        Path base = Paths.get(PROCESSED_BASE_DIR).toAbsolutePath().normalize();
+        Path base = processedBaseDir.toAbsolutePath().normalize();
         Path resolved = base.resolve(suid).resolve(clientId).normalize();
         if (!resolved.startsWith(base)) {
             throw new GeneralException(ResultEnum.PARAM_IS_INVALID);
@@ -451,8 +503,8 @@ public class UploadSessionSupport {
                 || CommonUtils.isEmpty(state.getProcessedTempPath())) {
             throw new IOException("上传会话缺少可验证的临时目录路径");
         }
-        cleanupDirectory(Paths.get(state.getUploadTempPath()));
-        cleanupDirectory(Paths.get(state.getProcessedTempPath()));
+        cleanupDirectory(requireContainedUploadDirectory(state.getUploadTempPath()));
+        cleanupDirectory(requireContainedProcessedDirectory(state.getProcessedTempPath()));
     }
 
     /**
@@ -664,6 +716,144 @@ public class UploadSessionSupport {
         } catch (RuntimeException e) {
             log.warn("释放分片处理锁失败: clientId={}, chunk={}", clientId, chunkNumber, e);
         }
+    }
+
+    /**
+     * Reserves tenant quota and persists the PREPARE database record under the tenant quota completion lock.
+     */
+    public FileUploadState reserveQuotaAndPrepareStoreFile(Long userId, FileUploadState state) {
+        Long tenantId = resolveTenantId(state);
+        RLock lock = acquireQuotaCompletionLock(tenantId);
+        try {
+            FileUploadState latestState = requireLatestUploadState(
+                    userId, state.getClientId(), state);
+            if (latestState.isPrepareStored()) {
+                if (latestState.getPreparedFileId() == null) {
+                    throw new GeneralException(ResultEnum.FILE_RECORD_ERROR,
+                            "上传会话缺少稳定 PREPARE 文件ID");
+                }
+                log.info("上传会话已完成 PREPARE 落库，跳过重复预占位: clientId={}", latestState.getClientId());
+                return latestState;
+            }
+
+            if (shouldCheckQuotaForSession(latestState)) {
+                quotaService.checkUploadQuota(tenantId, userId, latestState.getFileSize());
+            }
+            if (latestState.getPreparedFileId() == null) {
+                rejectUnsupportedRecoverySchema(latestState);
+                Long preparedFileId = latestState.getTargetFileId() != null
+                        ? latestState.getTargetFileId()
+                        : IdUtils.nextEntityId();
+                if (preparedFileId == null || preparedFileId <= 0) {
+                    throw new GeneralException(ResultEnum.FILE_RECORD_ERROR,
+                            "无法分配稳定 PREPARE 文件ID");
+                }
+                latestState.setPreparedFileId(preparedFileId);
+                if (latestState.isDirectUpload()) {
+                    latestState.setDirectFinalizationStage(DIRECT_STAGE_PREPARE_ID_ALLOCATED);
+                }
+                redisStateManager.updateState(latestState);
+            }
+            cn.flying.dao.dto.File preparedFile = fileService.prepareStoreFileWithStableId(
+                    userId,
+                    latestState.getTargetFileId(),
+                    latestState.getPreparedFileId(),
+                    latestState.getFileName(),
+                    latestState.getFileSize());
+            validatePreparedFile(latestState, preparedFile, userId);
+            if (latestState.isDirectUpload()) {
+                latestState.setDirectFinalizationStage(DIRECT_STAGE_PREPARE_STORED);
+            }
+            latestState.setPrepareStored(true);
+            redisStateManager.updateState(latestState);
+            return latestState;
+        } finally {
+            releaseQuotaCompletionLock(lock, tenantId);
+        }
+    }
+
+    /**
+     * Reloads and verifies complete upload/processed/key state prior to final assembly.
+     */
+    public FileUploadState requireLatestCompletionState(
+            Long userId,
+            String clientId,
+            FileUploadState initialState,
+            int expectedChunks
+    ) {
+        FileUploadState latestState = requireLatestUploadState(userId, clientId, initialState);
+        if (isUploadSessionCompleted(latestState)) {
+            return latestState;
+        }
+        if (redisStateManager.isSessionPaused(clientId)) {
+            throw new GeneralException(ResultEnum.FILE_UPLOAD_ERROR, "上传会话已暂停");
+        }
+        requireCompleteChunkState(latestState, expectedChunks);
+        return latestState;
+    }
+
+    /**
+     * Verifies that uploaded, processed, hash, and key checkpoints cover every chunk index.
+     */
+    public void requireCompleteChunkState(FileUploadState state, int expectedChunks) {
+        Set<Integer> uploadedChunks = state.getUploadedChunks();
+        Set<Integer> processedChunks = state.getProcessedChunks();
+        Map<String, String> chunkHashes = state.getChunkHashes();
+        Map<Integer, byte[]> keys = state.getKeys();
+        if (isFramedV2(state)) {
+            if (uploadedChunks == null
+                    || processedChunks == null
+                    || chunkHashes == null
+                    || uploadedChunks.size() != expectedChunks
+                    || processedChunks.size() != expectedChunks
+                    || chunkHashes.size() != expectedChunks
+                    || state.getFileDataKey() == null
+                    || state.getFileDataKey().length != FramedAeadCrypto.FILE_DEK_SIZE
+                    || state.getFileNonce() == null
+                    || state.getFileNonce().length != FramedAeadCrypto.FILE_NONCE_SIZE
+                    || state.getFramePlainSize() == null) {
+                throw incompleteCompletionState(state, expectedChunks);
+            }
+            for (int index = 0; index < expectedChunks; index++) {
+                String hash = chunkHashes.get("chunk_" + index);
+                if (!uploadedChunks.contains(index)
+                        || !processedChunks.contains(index)
+                        || hash == null
+                        || hash.isBlank()) {
+                    throw incompleteCompletionState(state, expectedChunks);
+                }
+            }
+            return;
+        }
+        if (uploadedChunks == null
+                || processedChunks == null
+                || chunkHashes == null
+                || keys == null
+                || uploadedChunks.size() != expectedChunks
+                || processedChunks.size() != expectedChunks
+                || chunkHashes.size() != expectedChunks
+                || keys.size() != expectedChunks) {
+            throw incompleteCompletionState(state, expectedChunks);
+        }
+        for (int index = 0; index < expectedChunks; index++) {
+            String hash = chunkHashes.get("chunk_" + index);
+            byte[] key = keys.get(index);
+            if (!uploadedChunks.contains(index)
+                    || !processedChunks.contains(index)
+                    || hash == null
+                    || hash.isBlank()
+                    || key == null
+                    || key.length == 0) {
+                throw incompleteCompletionState(state, expectedChunks);
+            }
+        }
+    }
+
+    private RetryableException incompleteCompletionState(FileUploadState state, int expectedChunks) {
+        int processed = state.getProcessedChunks() == null ? 0 : state.getProcessedChunks().size();
+        return new RetryableException(
+                ResultEnum.SERVICE_UNAVAILABLE,
+                Map.of("processed", processed, "expected", expectedChunks));
     }
 
     /**

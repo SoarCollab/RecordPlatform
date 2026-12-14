@@ -60,6 +60,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -339,6 +340,52 @@ class UploadCleanupAndDirectCoverageTest {
             });
             assertThat(cleanupService.cleanupUploadSessionInternal("suid-1", "cid-max")).isFalse();
             verify(mockSupport).retainCleanupForManualReconciliation(eq(maxed), anyString());
+        }
+
+        @Test
+        @DisplayName("cleanupExpiredUploadSessions isolates single-session failures and rejects out-of-bounds temp dirs")
+        void cleanupExpiredIsolatesFailuresAndRejectsOutOfBoundsPaths() throws Exception {
+            long old = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(30);
+            FileUploadState badState = baseLegacyState("cid-boom");
+            badState.setLastActivityTime(old);
+            FileUploadState traversalState = baseLegacyState("cid-traversal");
+            traversalState.setLastActivityTime(old);
+            traversalState.setUploadTempPath("/etc/passwd");
+            traversalState.setProcessedTempPath("/tmp/outside");
+
+            Set<String> orderedIds = new java.util.LinkedHashSet<>(List.of("cid-boom", "cid-traversal"));
+            when(redisStateManager.getAllActiveSessionIds()).thenReturn(orderedIds);
+            when(redisStateManager.getState("cid-boom")).thenReturn(badState);
+            when(redisStateManager.getState("cid-traversal")).thenReturn(traversalState);
+            when(redisStateManager.isSessionPaused(anyString())).thenReturn(false);
+
+            when(mockSupport.acquireUploadFinalizationLock("cid-boom"))
+                    .thenThrow(new IllegalStateException("lock backend glitch"));
+            RLock lock = mock(RLock.class);
+            when(mockSupport.acquireUploadFinalizationLock("cid-traversal")).thenReturn(lock);
+            when(mockSupport.hasSameUploadPlan(any(), any(), eq("cid-traversal"))).thenReturn(true);
+            when(mockSupport.hasCurrentRecoverySchema(traversalState)).thenReturn(true);
+            when(mockSupport.requireContainedUploadDirectory("/etc/passwd"))
+                    .thenThrow(new java.io.IOException("拒绝访问越界临时目录"));
+            when(redisStateManager.executeWithSessionStateLock(eq("cid-traversal"), any())).thenAnswer(inv -> {
+                @SuppressWarnings("unchecked")
+                Function<FileUploadState, Boolean> fn = inv.getArgument(1);
+                return fn.apply(traversalState);
+            });
+
+            cleanupService.cleanupExpiredUploadSessions();
+
+            verify(mockSupport).recordCleanupFailure(eq(traversalState), eq(0), any(java.io.IOException.class));
+            verify(redisStateManager, never()).removeSession(eq("cid-traversal"), anyString());
+
+            // Verify real containment helper accepts valid nested dirs and rejects escapes
+            assertThatThrownBy(() -> realSupport.requireContainedSessionDirectory(
+                    "../outside", UploadSessionSupport.UPLOAD_BASE_DIR))
+                    .isInstanceOf(java.io.IOException.class);
+            assertThat(realSupport.requireContainedSessionDirectory(
+                    UploadSessionSupport.UPLOAD_BASE_DIR + "/suid/cid",
+                    UploadSessionSupport.UPLOAD_BASE_DIR))
+                    .endsWithRaw(Path.of("uploads/suid/cid"));
         }
     }
 
@@ -813,8 +860,9 @@ class UploadCleanupAndDirectCoverageTest {
                     .isInstanceOf(java.io.IOException.class);
             assertThatThrownBy(() -> realSupport.cleanupLegacyTemporaryFilesStrict(tgt))
                     .isInstanceOf(java.io.IOException.class);
-            Path upTmp = Files.createDirectory(tempDir.resolve("up-tmp"));
-            Path procTmp = Files.createDirectory(tempDir.resolve("proc-tmp"));
+            realSupport.setBaseDirectories(tempDir.resolve("uploads"), tempDir.resolve("processed"));
+            Path upTmp = Files.createDirectories(tempDir.resolve("uploads").resolve("up-tmp"));
+            Path procTmp = Files.createDirectories(tempDir.resolve("processed").resolve("proc-tmp"));
             tgt.setUploadTempPath(upTmp.toString());
             tgt.setProcessedTempPath(procTmp.toString());
             realSupport.cleanupLegacyTemporaryFilesStrict(tgt);

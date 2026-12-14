@@ -19,7 +19,12 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="sm:max-w-md">
+  <Dialog.Content
+    class="sm:max-w-md"
+    showCloseButton={!isDeleting}
+    interactOutsideBehavior={isDeleting ? "ignore" : "close"}
+    escapeKeydownBehavior={isDeleting ? "ignore" : "close"}
+  >
     <Dialog.Header>
       <Dialog.Title>确认删除</Dialog.Title>
       <Dialog.Description>此操作不可撤销，请确认。</Dialog.Description>

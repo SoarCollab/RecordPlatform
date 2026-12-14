@@ -43,6 +43,8 @@
   let isBatchStarting = $state(false);
   let isRetryingFailed = $state(false);
   let loadRequestSeq = 0;
+  let foregroundLoadSeq = 0;
+  let lastLoadedPage = 1;
 
   const MAX_BATCH_FILES = 100;
   const MAX_BATCH_TOTAL_SIZE = 500 * 1024 * 1024;
@@ -124,10 +126,16 @@
       return;
     }
 
+    if (silent && foregroundLoadSeq !== 0) {
+      return;
+    }
+
     const requestSeq = ++loadRequestSeq;
-    const previousPage = page;
     page = targetPage;
-    if (!silent) loading = true;
+    if (!silent) {
+      foregroundLoadSeq = requestSeq;
+      loading = true;
+    }
     try {
       const result = await getFiles({
         pageNum: targetPage,
@@ -140,21 +148,34 @@
       if (requestSeq !== loadRequestSeq) {
         return;
       }
+      const maxPage = Math.max(1, Math.ceil(result.total / pageSize));
+      if (
+        result.records.length === 0 &&
+        result.total > 0 &&
+        targetPage > maxPage
+      ) {
+        await loadFiles(silent, maxPage);
+        return;
+      }
       files = result.records;
       total = result.total;
+      lastLoadedPage = targetPage;
       pruneSelectedFiles();
     } catch (err) {
       if (requestSeq !== loadRequestSeq) {
         return;
       }
-      page = previousPage;
+      page = lastLoadedPage;
       if (!silent)
         notifications.error(
           "加载失败",
           err instanceof Error ? err.message : "请稍后重试",
         );
     } finally {
-      if (!silent && requestSeq === loadRequestSeq) loading = false;
+      if (!silent && foregroundLoadSeq === requestSeq) {
+        foregroundLoadSeq = 0;
+        loading = false;
+      }
     }
   }
 

@@ -158,8 +158,23 @@ jobs:
           suite = ET.parse(report).getroot()
           tests = int(suite.attrib.get("tests", "0"))
           # Keep in sync with tools/ci/tests/test_required_ci_workflow.py when adding/removing rules
-          if tests < 6:
-              sys.exit(f"BackendArchitectureTest tests={tests}; expected at least 6")
+          expected_rules = {
+              "controllersMustNotDependDirectlyOnDaoMappers",
+              "securityAndStorageServiceSubdomainsShouldBeFreeOfCycles",
+              "springModulithShouldDetectTopLevelModulesWithoutError",
+              "scheduledMethodsMustDeclareDistributedLockOrBeExplicitlyApproved",
+              "dubboReferencesMustStayInsideRemotePackage",
+              "refactoredPackagesMustNotUseAutowiredOrSynchronized",
+          }
+          if tests < len(expected_rules):
+              sys.exit(f"BackendArchitectureTest tests={tests}; expected at least {len(expected_rules)}")
+          executed_rules = {
+              tc.attrib.get("name", "").split("(", 1)[0]
+              for tc in suite.findall("testcase")
+          }
+          missing_rules = sorted(expected_rules - executed_rules)
+          if missing_rules:
+              sys.exit(f"BackendArchitectureTest missing required ArchUnit rules: {missing_rules}")
           for name in ("skipped", "failures", "errors"):
               actual = int(suite.attrib.get(name, "-1"))
               if actual != 0:
@@ -774,8 +789,20 @@ jobs:
           suite = ET.parse(report).getroot()
           tests = int(suite.attrib.get("tests", "0"))
           # Keep in sync with tools/ci/tests/test_required_ci_workflow.py when adding/removing rules
-          if tests < 3:
-              sys.exit(f"StorageArchitectureTest tests={tests}; expected at least 3")
+          expected_rules = {
+              "storageSubpackagesShouldBeFreeOfCycles",
+              "scheduledMethodsMustBeClusterLockedOrApprovedProbe",
+              "refactoredCollaboratorsMustNotUseAutowiredOrSynchronized",
+          }
+          if tests < len(expected_rules):
+              sys.exit(f"StorageArchitectureTest tests={tests}; expected at least {len(expected_rules)}")
+          executed_rules = {
+              tc.attrib.get("name", "").split("(", 1)[0]
+              for tc in suite.findall("testcase")
+          }
+          missing_rules = sorted(expected_rules - executed_rules)
+          if missing_rules:
+              sys.exit(f"StorageArchitectureTest missing required ArchUnit rules: {missing_rules}")
           for name in ("skipped", "failures", "errors"):
               actual = int(suite.attrib.get(name, "-1"))
               if actual != 0:

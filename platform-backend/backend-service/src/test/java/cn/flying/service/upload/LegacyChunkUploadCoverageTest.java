@@ -69,8 +69,6 @@ class LegacyChunkUploadCoverageTest {
     @Mock
     private UploadSessionSupport support;
     @Mock
-    private DirectUploadFinalizationService directUploadFinalizationService;
-    @Mock
     private UploadCleanupRecoveryService cleanupRecoveryService;
     @Mock
     private ApplicationEventPublisher eventPublisher;
@@ -90,7 +88,6 @@ class LegacyChunkUploadCoverageTest {
                 encryptionStrategyFactory,
                 framedAeadWriter,
                 support,
-                directUploadFinalizationService,
                 cleanupRecoveryService);
         ReflectionTestUtils.setField(service, "directMeterRegistry", meterRegistry);
         ReflectionTestUtils.setField(service, "legacyProxyEnabled", true);
@@ -229,7 +226,7 @@ class LegacyChunkUploadCoverageTest {
 
         when(redisStateManager.getState("cid-v2")).thenReturn(framedState);
         when(support.requireLatestUploadState(1L, "cid-v2", framedState)).thenReturn(framedState);
-        when(directUploadFinalizationService.requireLatestCompletionState(1L, "cid-v2", framedState, 1))
+        when(support.requireLatestCompletionState(1L, "cid-v2", framedState, 1))
                 .thenReturn(framedState);
         when(support.isFramedV2(framedState)).thenReturn(true);
         when(support.getChunkProcessedPath(anyString(), eq("cid-v2"), eq(0)))
@@ -246,7 +243,7 @@ class LegacyChunkUploadCoverageTest {
         when(support.canonicalSha256FromBase64Url(anyString()))
                 .thenReturn("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         when(support.getUploadSessionDir(anyString(), eq("cid-v2"))).thenReturn(tempDir.resolve("up_v2"));
-        when(directUploadFinalizationService.reserveQuotaAndPrepareStoreFile(1L, framedState))
+        when(support.reserveQuotaAndPrepareStoreFile(1L, framedState))
                 .thenReturn(framedState);
         when(support.collectProcessedFiles(anyString(), eq("cid-v2")))
                 .thenReturn(List.of(tempDir.resolve("v2_proc_0").toFile()));
@@ -462,7 +459,7 @@ class LegacyChunkUploadCoverageTest {
         fin.setFileDataKey(new byte[32]);
         fin.setFileNonce(new byte[16]);
         fin.setFramePlainSize(1024);
-        when(directUploadFinalizationService.requireLatestCompletionState(1L, "cid-fin-err", fin, 1))
+        when(support.requireLatestCompletionState(1L, "cid-fin-err", fin, 1))
                 .thenReturn(fin);
         when(support.isFramedV2(fin)).thenReturn(true);
         Path v2Raw = tempDir.resolve("fin_err_raw");
@@ -478,7 +475,7 @@ class LegacyChunkUploadCoverageTest {
         when(support.canonicalSha256FromBase64Url(anyString()))
                 .thenReturn("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         when(support.getUploadSessionDir("suid-1", "cid-fin-err")).thenReturn(tempDir.resolve("fin_up_dir"));
-        when(directUploadFinalizationService.reserveQuotaAndPrepareStoreFile(1L, fin))
+        when(support.reserveQuotaAndPrepareStoreFile(1L, fin))
                 .thenReturn(fin, fin, fin)
                 .thenThrow(new IllegalStateException("unexpected err"));
         when(support.collectProcessedFiles("suid-1", "cid-fin-err"))

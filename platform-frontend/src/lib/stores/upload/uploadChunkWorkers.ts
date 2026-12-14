@@ -42,12 +42,17 @@ async function runConcurrentChunkWorkers(
   }
 
   let lastTime = Date.now();
+  const expectedClientId = task.clientId;
   const workerCount = Math.min(MAX_CONCURRENT_CHUNKS, queue.length);
 
   const processQueue = async (): Promise<void> => {
     while (queue.length > 0) {
       const currentTask = ctx.getTask(task.id);
-      if (!currentTask || currentTask.status !== "uploading") {
+      if (
+        !currentTask ||
+        currentTask.status !== "uploading" ||
+        currentTask.clientId !== expectedClientId
+      ) {
         break;
       }
 
@@ -57,6 +62,15 @@ async function runConcurrentChunkWorkers(
       }
 
       const { chunkBytes, extraUpdates } = await transferChunk(index);
+      const latestTask = ctx.getTask(task.id);
+      if (
+        !latestTask ||
+        latestTask.status !== "uploading" ||
+        latestTask.clientId !== expectedClientId
+      ) {
+        break;
+      }
+
       chunkSet.add(index);
 
       const now = Date.now();
@@ -65,9 +79,8 @@ async function runConcurrentChunkWorkers(
       lastTime = now;
 
       const nextProgress = Math.round((chunkSet.size / task.totalChunks) * 100);
-      const current = ctx.getTask(task.id);
       const nextServerProgress = Math.max(
-        current?.serverProgress ?? 0,
+        latestTask.serverProgress ?? 0,
         nextProgress,
       );
       const uploadedChunks = Array.from(chunkSet);

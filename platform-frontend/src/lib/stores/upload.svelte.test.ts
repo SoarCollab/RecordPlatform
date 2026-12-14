@@ -920,4 +920,54 @@ describe("upload store extra branches", () => {
       true,
     );
   });
+
+  it("runConcurrentChunkWorkers 在分片飞行期间会话状态或 clientId 变更时不覆盖新状态", async () => {
+    const { uploadDirectParts } = await import("./upload/uploadChunkWorkers");
+    const deferred = createDeferred<{ etag: string }>();
+    mocks.uploadDirectPart.mockReturnValueOnce(deferred.promise);
+
+    let task = {
+      id: "task-stale",
+      file: createFile(4),
+      status: "uploading",
+      progress: 0,
+      serverProgress: 0,
+      uploadedChunks: [],
+      processedChunks: [],
+      totalChunks: 1,
+      chunkSize: 4,
+      clientId: "cid-old",
+      directUpload: true,
+      directParts: [
+        {
+          index: 0,
+          size: 4,
+          uploadUrl: "https://storage.example/upload/0",
+          expiresAtEpochSeconds: Math.floor(Date.now() / 1000) + 3600,
+          storagePath: "s3://node/0",
+          plainHash: `sha256:${"a".repeat(64)}`,
+          cipherHash: `sha256:${"a".repeat(64)}`,
+        },
+      ],
+      directCompletedParts: [],
+      speed: 0,
+      createdAt: Date.now(),
+    } as unknown as import("./upload/uploadTypes").UploadTask;
+
+    const updateTask = vi.fn((_id: string, updates: Partial<typeof task>) => {
+      task = { ...task, ...updates };
+    });
+    const ctx = {
+      getTask: () => task,
+      updateTask,
+      uploadedChunkSets: new Map<string, Set<number>>(),
+    } as unknown as import("./upload/uploadTypes").UploadStoreContext;
+
+    const workerPromise = uploadDirectParts(task, ctx);
+    task = { ...task, status: "cancelled", clientId: "cid-new" };
+    deferred.resolve({ etag: "etag-0" });
+    await workerPromise;
+
+    expect(updateTask).not.toHaveBeenCalled();
+  });
 });

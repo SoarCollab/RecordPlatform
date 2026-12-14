@@ -1,0 +1,17 @@
+{
+  "exclude": [
+    "docs/**",
+    ".trellis/**",
+    ".agents/**",
+    ".codex/**",
+    ".claude/**",
+    "**/*.md",
+    "**/.env.example",
+    "**/src/test/**",
+    "**/*IT.java",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/generated/**",
+    "**/src/lib/api/generated.ts"
+  ]
+}

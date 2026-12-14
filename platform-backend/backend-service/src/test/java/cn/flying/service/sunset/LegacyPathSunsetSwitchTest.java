@@ -23,7 +23,6 @@ import cn.flying.service.proof.ProofBundleService;
 import cn.flying.service.proof.ProofBundleServiceImpl;
 import cn.flying.service.remote.FileRemoteClient;
 import cn.flying.service.assistant.FileUploadRedisStateManager;
-import cn.flying.service.upload.DirectUploadFinalizationService;
 import cn.flying.service.upload.LegacyChunkUploadService;
 import cn.flying.service.upload.UploadCleanupRecoveryService;
 import cn.flying.service.upload.UploadSessionSupport;
@@ -63,7 +62,6 @@ class LegacyPathSunsetSwitchTest {
                 mock(EncryptionStrategyFactory.class),
                 mock(FramedAeadWriter.class),
                 mock(UploadSessionSupport.class),
-                mock(DirectUploadFinalizationService.class),
                 mock(UploadCleanupRecoveryService.class)
         );
         SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
@@ -143,7 +141,6 @@ class LegacyPathSunsetSwitchTest {
                 mock(EncryptionStrategyFactory.class),
                 mock(FramedAeadWriter.class),
                 mock(UploadSessionSupport.class),
-                mock(DirectUploadFinalizationService.class),
                 mock(UploadCleanupRecoveryService.class)
         );
         ReflectionTestUtils.setField(uploadService, "environmentProvider",
@@ -181,6 +178,17 @@ class LegacyPathSunsetSwitchTest {
         proofService.clearLegacyBundleV11Override();
         assertThat(uploadService.isLegacyProxyEnabled()).isFalse();
         assertThat(proofService.isLegacyBundleV11Enabled()).isFalse();
+
+        // Blank or non-boolean property values should safely fall back to configured @Value defaults.
+        env.setProperty("upload.legacy-proxy.enabled", "");
+        env.setProperty("proof.legacy-bundle-v1-1.enabled", "");
+        assertThat(uploadService.isLegacyProxyEnabled()).isTrue();
+        assertThat(proofService.isLegacyBundleV11Enabled()).isTrue();
+
+        env.setProperty("upload.legacy-proxy.enabled", "not-a-bool");
+        env.setProperty("proof.legacy-bundle-v1-1.enabled", "invalid-flag");
+        assertThat(uploadService.isLegacyProxyEnabled()).isTrue();
+        assertThat(proofService.isLegacyBundleV11Enabled()).isTrue();
     }
 
     @Test

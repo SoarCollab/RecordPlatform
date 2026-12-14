@@ -1077,6 +1077,54 @@ describe("download store", () => {
     expect(batch.failures[0].reason).toBe("下载已暂停");
   });
 
+  it("批量下载中用户取消任务时应立即结束该项且不重试", async () => {
+    const deferred = createDeferred<{
+      currentBufferedBytes: number;
+      peakBufferedBytes: number;
+      framesAuthenticated: number;
+      partsCompleted: number;
+      bytesWritten: number;
+    }>();
+    mocks.boundedDownloader.executeBoundedDownload.mockImplementationOnce(
+      async () => deferred.promise,
+    );
+
+    const download = await loadDownloadStore();
+    const batchPromise = download.startBatchDownload(
+      [
+        {
+          fileHash: "hash-cancelled",
+          fileName: "cancelled.bin",
+          fileSize: 1024,
+        },
+      ],
+      { concurrency: 1, retryTimes: 2 },
+    );
+
+    await waitForStatus(() => download.tasks[0]?.status, "downloading");
+
+    download.cancelDownload(download.tasks[0].id);
+    deferred.resolve({
+      currentBufferedBytes: 0,
+      peakBufferedBytes: 1,
+      framesAuthenticated: 0,
+      partsCompleted: 1,
+      bytesWritten: 1024,
+    });
+
+    const batch = await batchPromise;
+    expect(batch.status).toBe("completed");
+    expect(batch.failedCount).toBe(1);
+    expect(batch.failures[0]).toEqual(
+      expect.objectContaining({
+        fileName: "cancelled.bin",
+        attempts: 1,
+        reason: "下载已取消",
+      }),
+    );
+    expect(mocks.fileApi.getDownloadMetadata).toHaveBeenCalledTimes(1);
+  });
+
   it("批量下载失败项应自动重试 2 次并支持 retryBatchFailed", async () => {
     let failCalls = 0;
     mocks.fileApi.getDownloadMetadata.mockImplementation(

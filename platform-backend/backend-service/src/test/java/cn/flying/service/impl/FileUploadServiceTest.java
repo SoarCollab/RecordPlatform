@@ -200,13 +200,12 @@ class FileUploadServiceTest {
                 redisStateManager, fileRemoteClient, uploadSessionSupport, uploadCleanupRecoveryService);
         legacyChunkUploadService = new LegacyChunkUploadService(
                 redisStateManager, encryptionStrategyFactory, framedAeadWriter,
-                uploadSessionSupport, directUploadFinalizationService, uploadCleanupRecoveryService);
+                uploadSessionSupport, uploadCleanupRecoveryService);
         // 让异步分片处理在测试中同步执行，避免线程池/时序不稳定
         fileUploadService = new FileUploadServiceImpl(
                 (java.util.concurrent.Executor) Runnable::run,
                 eventPublisher,
                 encryptionProperties,
-                uploadSessionSupport,
                 directUploadSessionService,
                 directUploadFinalizationService,
                 uploadCleanupRecoveryService,

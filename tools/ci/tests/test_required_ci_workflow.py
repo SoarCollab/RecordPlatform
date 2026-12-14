@@ -146,13 +146,27 @@ class RequiredCiWorkflowTest(unittest.TestCase):
 
         self.assertIn("Require Backend ArchUnit Guard Execution", backend)
         self.assertIn("TEST-cn.flying.architecture.BackendArchitectureTest.xml", backend)
-        self.assertIn("if tests < 6:", backend)
+        for rule_name in (
+            "controllersMustNotDependDirectlyOnDaoMappers",
+            "securityAndStorageServiceSubdomainsShouldBeFreeOfCycles",
+            "springModulithShouldDetectTopLevelModulesWithoutError",
+            "scheduledMethodsMustDeclareDistributedLockOrBeExplicitlyApproved",
+            "dubboReferencesMustStayInsideRemotePackage",
+            "refactoredPackagesMustNotUseAutowiredOrSynchronized",
+        ):
+            self.assertIn(f'"{rule_name}"', backend)
         self.assertIn("Require Storage ArchUnit Guard Execution", backend)
         self.assertIn(
             "TEST-cn.flying.storage.architecture.StorageArchitectureTest.xml",
             backend,
         )
-        self.assertIn("if tests < 3:", backend)
+        for rule_name in (
+            "storageSubpackagesShouldBeFreeOfCycles",
+            "scheduledMethodsMustBeClusterLockedOrApprovedProbe",
+            "refactoredCollaboratorsMustNotUseAutowiredOrSynchronized",
+        ):
+            self.assertIn(f'"{rule_name}"', backend)
+        self.assertIn("if tests < len(expected_rules):", backend)
         self.assertIn("aether.connector.http.retryHandler.count=6", self.test_workflow)
         self.assertIn("aether.connector.http.retryHandler.count=6", self.docs_workflow)
 

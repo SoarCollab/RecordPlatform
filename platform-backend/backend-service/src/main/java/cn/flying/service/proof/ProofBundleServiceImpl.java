@@ -109,7 +109,13 @@ public class ProofBundleServiceImpl implements ProofBundleService {
         }
         Environment env = environmentProvider != null ? environmentProvider.getIfAvailable() : null;
         if (env != null) {
-            return env.getProperty("proof.legacy-bundle-v1-1.enabled", Boolean.class, legacyBundleV11Enabled);
+            try {
+                Boolean resolved = env.getProperty("proof.legacy-bundle-v1-1.enabled", Boolean.class);
+                return resolved != null ? resolved : legacyBundleV11Enabled;
+            } catch (RuntimeException ex) {
+                log.warn("Invalid proof.legacy-bundle-v1-1.enabled property value; falling back to {}",
+                        legacyBundleV11Enabled, ex);
+            }
         }
         return legacyBundleV11Enabled;
     }

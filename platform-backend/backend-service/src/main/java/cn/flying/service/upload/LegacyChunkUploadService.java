@@ -47,7 +47,6 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.DigestInputStream;
@@ -81,7 +80,6 @@ public class LegacyChunkUploadService {
     private final EncryptionStrategyFactory encryptionStrategyFactory;
     private final FramedAeadWriter framedAeadWriter;
     private final UploadSessionSupport support;
-    private final DirectUploadFinalizationService directUploadFinalizationService;
     private final UploadCleanupRecoveryService cleanupRecoveryService;
 
     @Value("${upload.legacy-proxy.enabled:true}")
@@ -122,7 +120,12 @@ public class LegacyChunkUploadService {
         }
         Environment env = environmentProvider != null ? environmentProvider.getIfAvailable() : null;
         if (env != null) {
-            return env.getProperty("upload.legacy-proxy.enabled", Boolean.class, legacyProxyEnabled);
+            try {
+                Boolean resolved = env.getProperty("upload.legacy-proxy.enabled", Boolean.class);
+                return resolved != null ? resolved : legacyProxyEnabled;
+            } catch (RuntimeException ex) {
+                log.warn("Invalid upload.legacy-proxy.enabled property value; falling back to {}", legacyProxyEnabled, ex);
+            }
         }
         return legacyProxyEnabled;
     }
@@ -248,7 +251,7 @@ public class LegacyChunkUploadService {
             newState.setProcessedTempPath(processedDir.toString());
 
             redisStateManager.saveNewState(newState, suid);
-            log.info("创建新的上传会话: 客户端ID={}, 文件客户端键={}", suid, fileClientKey);
+            log.info("创建新的上传会话: 客户端ID={}, 文件客户端键={}", clientId, fileClientKey);
             return createNewSessionDto(newState);
         } catch (IOException e) {
             log.error("创建上传会话或目录失败: 文件客户端键={}", fileClientKey, e);
@@ -476,9 +479,6 @@ public class LegacyChunkUploadService {
                 ? UploadSessionSupport.FRAMED_WRITER_FORMAT
                 : configuredFormat.trim().toLowerCase(Locale.ROOT);
         if (UploadSessionSupport.FRAMED_WRITER_FORMAT.equals(format)) {
-            if (encryptionProperties == null) {
-                throw new GeneralException(ResultEnum.FILE_UPLOAD_ERROR, "加密配置属性不能为空");
-            }
             int framePlainSize = encryptionProperties.getFramePlainSize();
             if (framePlainSize < cn.flying.service.manifest.ChunkManifestEncryption.MIN_FRAME_PLAIN_SIZE
                     || framePlainSize > cn.flying.service.manifest.ChunkManifestEncryption.MAX_FRAME_PLAIN_SIZE) {
@@ -1042,7 +1042,7 @@ public class LegacyChunkUploadService {
                             "requeued", requeuedChunks));
         }
 
-        state = directUploadFinalizationService.requireLatestCompletionState(
+        state = support.requireLatestCompletionState(
                 userId, clientId, state, expectedChunks);
         if (support.isUploadSessionCompleted(state)) {
             support.convergeCompletedSessionState(state, suid);
@@ -1065,7 +1065,7 @@ public class LegacyChunkUploadService {
             support.cleanupDirectory(uploadSessionDir);
             log.info("原始上传分片目录已清理: {}", uploadSessionDir);
 
-            state = directUploadFinalizationService.reserveQuotaAndPrepareStoreFile(userId, state);
+            state = support.reserveQuotaAndPrepareStoreFile(userId, state);
             log.info("文件上传和处理流程完成: 客户端ID={}, 文件名={}", clientId, state.getFileName());
 
             List<File> processedFiles = support.collectProcessedFiles(suid, clientId);

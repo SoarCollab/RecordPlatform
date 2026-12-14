@@ -45,6 +45,7 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
@@ -76,6 +77,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -434,6 +436,11 @@ class FileCollaboratorsCoverageTest {
                     .isEqualTo("文件解密密钥不存在");
 
             verify(fileKeyGrantService).issue(any());
+
+            org.mockito.ArgumentCaptor<LambdaQueryWrapper<File>> wrapperCaptor =
+                    org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+            verify(repo, atLeastOnce()).getOne(wrapperCaptor.capture());
+            assertThat(wrapperCaptor.getValue().getSqlSegment()).contains("LIMIT 1");
         }
     }
 

@@ -42,10 +42,17 @@ public interface FileSourceMapper extends BaseMapper<FileSource> {
         SELECT id, tenant_id, file_id, origin_file_id, source_file_id, source_user_id, share_code, depth, create_time
         FROM file_source
         WHERE tenant_id = #{tenantId}
-          AND file_id IN
-          <foreach item="id" collection="fileIds" open="(" separator="," close=")">
-            #{id}
-          </foreach>
+        <choose>
+          <when test="fileIds != null and !fileIds.isEmpty()">
+            AND file_id IN
+            <foreach item="id" collection="fileIds" open="(" separator="," close=")">
+              #{id}
+            </foreach>
+          </when>
+          <otherwise>
+            AND 1 = 0
+          </otherwise>
+        </choose>
         </script>
         """)
     List<FileSource> selectByFileIds(@Param("fileIds") Collection<Long> fileIds, @Param("tenantId") Long tenantId);

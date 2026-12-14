@@ -20,7 +20,6 @@ import cn.flying.platformapi.response.DirectMultipartCompletedPartVO;
 import cn.flying.service.FileService;
 import cn.flying.service.QuotaService;
 import cn.flying.service.assistant.FileUploadRedisStateManager;
-import cn.flying.service.encryption.FramedAeadCrypto;
 import cn.flying.service.manifest.ChunkManifestCanonicalizer;
 import cn.flying.service.manifest.ChunkManifestChunk;
 import cn.flying.service.manifest.ChunkManifestDraft;
@@ -40,7 +39,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * Handles direct-upload finalization, quota/PREPARE checkpointing, storage completion binding,
@@ -164,54 +162,7 @@ public class DirectUploadFinalizationService {
      * Reserves tenant quota and persists the PREPARE database record under the tenant quota completion lock.
      */
     public FileUploadState reserveQuotaAndPrepareStoreFile(Long userId, FileUploadState state) {
-        Long tenantId = support.resolveTenantId(state);
-        RLock lock = support.acquireQuotaCompletionLock(tenantId);
-        try {
-            FileUploadState latestState = support.requireLatestUploadState(
-                    userId, state.getClientId(), state);
-            if (latestState.isPrepareStored()) {
-                if (latestState.getPreparedFileId() == null) {
-                    throw new GeneralException(ResultEnum.FILE_RECORD_ERROR,
-                            "上传会话缺少稳定 PREPARE 文件ID");
-                }
-                log.info("上传会话已完成 PREPARE 落库，跳过重复预占位: clientId={}", latestState.getClientId());
-                return latestState;
-            }
-
-            if (support.shouldCheckQuotaForSession(latestState)) {
-                quotaService.checkUploadQuota(tenantId, userId, latestState.getFileSize());
-            }
-            if (latestState.getPreparedFileId() == null) {
-                support.rejectUnsupportedRecoverySchema(latestState);
-                Long preparedFileId = latestState.getTargetFileId() != null
-                        ? latestState.getTargetFileId()
-                        : IdUtils.nextEntityId();
-                if (preparedFileId == null || preparedFileId <= 0) {
-                    throw new GeneralException(ResultEnum.FILE_RECORD_ERROR,
-                            "无法分配稳定 PREPARE 文件ID");
-                }
-                latestState.setPreparedFileId(preparedFileId);
-                if (latestState.isDirectUpload()) {
-                    latestState.setDirectFinalizationStage(UploadSessionSupport.DIRECT_STAGE_PREPARE_ID_ALLOCATED);
-                }
-                redisStateManager.updateState(latestState);
-            }
-            cn.flying.dao.dto.File preparedFile = fileService.prepareStoreFileWithStableId(
-                    userId,
-                    latestState.getTargetFileId(),
-                    latestState.getPreparedFileId(),
-                    latestState.getFileName(),
-                    latestState.getFileSize());
-            support.validatePreparedFile(latestState, preparedFile, userId);
-            if (latestState.isDirectUpload()) {
-                latestState.setDirectFinalizationStage(UploadSessionSupport.DIRECT_STAGE_PREPARE_STORED);
-            }
-            latestState.setPrepareStored(true);
-            redisStateManager.updateState(latestState);
-            return latestState;
-        } finally {
-            support.releaseQuotaCompletionLock(lock, tenantId);
-        }
+        return support.reserveQuotaAndPrepareStoreFile(userId, state);
     }
 
     /**
@@ -223,79 +174,14 @@ public class DirectUploadFinalizationService {
             FileUploadState initialState,
             int expectedChunks
     ) {
-        FileUploadState latestState = support.requireLatestUploadState(userId, clientId, initialState);
-        if (support.isUploadSessionCompleted(latestState)) {
-            return latestState;
-        }
-        if (redisStateManager.isSessionPaused(clientId)) {
-            throw new GeneralException(ResultEnum.FILE_UPLOAD_ERROR, "上传会话已暂停");
-        }
-        requireCompleteChunkState(latestState, expectedChunks);
-        return latestState;
+        return support.requireLatestCompletionState(userId, clientId, initialState, expectedChunks);
     }
 
     /**
      * Verifies that uploaded, processed, hash, and key checkpoints cover every chunk index.
      */
     public void requireCompleteChunkState(FileUploadState state, int expectedChunks) {
-        Set<Integer> uploadedChunks = state.getUploadedChunks();
-        Set<Integer> processedChunks = state.getProcessedChunks();
-        Map<String, String> chunkHashes = state.getChunkHashes();
-        Map<Integer, byte[]> keys = state.getKeys();
-        if (support.isFramedV2(state)) {
-            if (uploadedChunks == null
-                    || processedChunks == null
-                    || chunkHashes == null
-                    || uploadedChunks.size() != expectedChunks
-                    || processedChunks.size() != expectedChunks
-                    || chunkHashes.size() != expectedChunks
-                    || state.getFileDataKey() == null
-                    || state.getFileDataKey().length != FramedAeadCrypto.FILE_DEK_SIZE
-                    || state.getFileNonce() == null
-                    || state.getFileNonce().length != FramedAeadCrypto.FILE_NONCE_SIZE
-                    || state.getFramePlainSize() == null) {
-                throw incompleteCompletionState(state, expectedChunks);
-            }
-            for (int index = 0; index < expectedChunks; index++) {
-                String hash = chunkHashes.get("chunk_" + index);
-                if (!uploadedChunks.contains(index)
-                        || !processedChunks.contains(index)
-                        || hash == null
-                        || hash.isBlank()) {
-                    throw incompleteCompletionState(state, expectedChunks);
-                }
-            }
-            return;
-        }
-        if (uploadedChunks == null
-                || processedChunks == null
-                || chunkHashes == null
-                || keys == null
-                || uploadedChunks.size() != expectedChunks
-                || processedChunks.size() != expectedChunks
-                || chunkHashes.size() != expectedChunks
-                || keys.size() != expectedChunks) {
-            throw incompleteCompletionState(state, expectedChunks);
-        }
-        for (int index = 0; index < expectedChunks; index++) {
-            String hash = chunkHashes.get("chunk_" + index);
-            byte[] key = keys.get(index);
-            if (!uploadedChunks.contains(index)
-                    || !processedChunks.contains(index)
-                    || hash == null
-                    || hash.isBlank()
-                    || key == null
-                    || key.length == 0) {
-                throw incompleteCompletionState(state, expectedChunks);
-            }
-        }
-    }
-
-    private RetryableException incompleteCompletionState(FileUploadState state, int expectedChunks) {
-        int processed = state.getProcessedChunks() == null ? 0 : state.getProcessedChunks().size();
-        return new RetryableException(
-                ResultEnum.SERVICE_UNAVAILABLE,
-                Map.of("processed", processed, "expected", expectedChunks));
+        support.requireCompleteChunkState(state, expectedChunks);
     }
 
     private Map<Integer, DirectUploadCompletePartRequest> indexCompletedParts(DirectUploadCompleteRequest request) {

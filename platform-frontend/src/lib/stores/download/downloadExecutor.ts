@@ -98,9 +98,6 @@ async function transferDownloadParts(
   } finally {
     transferOptions.options.initialKey = null;
     fetchedKeyContext.legacyInitialKey = null;
-    if (fetchedKeyContext.metadata) {
-      fetchedKeyContext.metadata.initialKey = undefined;
-    }
   }
 }
 
@@ -299,7 +296,7 @@ async function executeStreamingDownload(
 
     const sink = await createFileSystemDownloadSink(fileHandle);
     metricsTracker = new DownloadMetricsTracker();
-    let metrics: Awaited<ReturnType<typeof transferDownloadParts>>;
+    let metrics: DownloadStreamMetrics;
     try {
       metrics = await transferDownloadParts(
         task,

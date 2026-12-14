@@ -5,10 +5,11 @@ import type { FileDecryptInfoVO } from "$api/endpoints/files";
 import type { DownloadKeyGrantVO, FileDownloadMetadataVO } from "$api/types";
 import type { DownloadStreamMetrics } from "$utils/downloadMetrics";
 import type { DownloadSource } from "$utils/downloadStorage";
-import type {
-  BrowserCapabilities,
-  DownloadDecision,
-  DownloadStrategy,
+import {
+  MAX_SAFE_INMEMORY_SIZE,
+  type BrowserCapabilities,
+  type DownloadDecision,
+  type DownloadStrategy,
 } from "$utils/fileSize";
 
 export type { DownloadSource } from "$utils/downloadStorage";
@@ -135,5 +136,4 @@ export const DEFAULT_CONCURRENCY = 3;
 export const DEFAULT_BATCH_CONCURRENCY = 3;
 export const MAX_BATCH_FILES = 100;
 export const DEFAULT_BATCH_RETRIES = 2;
-export const UNSUPPORTED_LARGE_DOWNLOAD_MESSAGE =
-  "当前浏览器不支持超过 64 MiB 的有界保存，请使用 Chrome 或 Edge。";
+export const UNSUPPORTED_LARGE_DOWNLOAD_MESSAGE = `当前浏览器不支持超过 ${MAX_SAFE_INMEMORY_SIZE / (1024 * 1024)} MiB 的有界保存，请使用 Chrome 或 Edge。`;

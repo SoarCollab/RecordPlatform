@@ -18,7 +18,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Paths;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -95,13 +95,21 @@ public class UploadCleanupRecoveryService {
 
         int cleanedCount = 0;
         for (ScheduledCleanupCandidate candidate : expiredSessions) {
-            if (cleanupUploadSessionInternal("", candidate.clientId(), candidate)) {
-                cleanedCount++;
+            try {
+                if (cleanupUploadSessionInternal("", candidate.clientId(), candidate)) {
+                    cleanedCount++;
+                }
+            } catch (RuntimeException e) {
+                log.error("清理过期活跃上传会话异常，跳过并继续后续会话: clientId={}", candidate.clientId(), e);
             }
         }
         for (ScheduledCleanupCandidate candidate : pausedExpiredSessions) {
-            if (cleanupUploadSessionInternal("", candidate.clientId(), candidate)) {
-                cleanedCount++;
+            try {
+                if (cleanupUploadSessionInternal("", candidate.clientId(), candidate)) {
+                    cleanedCount++;
+                }
+            } catch (RuntimeException e) {
+                log.error("清理过期暂停上传会话异常，跳过并继续后续会话: clientId={}", candidate.clientId(), e);
             }
         }
 
@@ -257,8 +265,10 @@ public class UploadCleanupRecoveryService {
         String actualSuid = CommonUtils.isNotEmpty(persistedSuid) ? persistedSuid : suid;
         try {
             if (state.getUploadTempPath() != null && state.getProcessedTempPath() != null) {
-                support.cleanupDirectory(Paths.get(state.getUploadTempPath()));
-                support.cleanupDirectory(Paths.get(state.getProcessedTempPath()));
+                Path uploadDir = support.requireContainedUploadDirectory(state.getUploadTempPath());
+                Path processedDir = support.requireContainedProcessedDirectory(state.getProcessedTempPath());
+                support.cleanupDirectory(uploadDir);
+                support.cleanupDirectory(processedDir);
             } else {
                 if (CommonUtils.isEmpty(actualSuid)) {
                     throw new IOException("会话缺少可验证的临时目录路径和 SUID");

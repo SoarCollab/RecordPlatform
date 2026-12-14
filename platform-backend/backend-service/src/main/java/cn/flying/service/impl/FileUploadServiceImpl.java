@@ -45,7 +45,6 @@ public class FileUploadServiceImpl implements FileUploadService {
     private final Executor fileProcessingExecutor;
     private final ApplicationEventPublisher eventPublisher;
     private final EncryptionProperties encryptionProperties;
-    private final UploadSessionSupport uploadSessionSupport;
     private final DirectUploadSessionService directUploadSessionService;
     private final DirectUploadFinalizationService directUploadFinalizationService;
     private final UploadCleanupRecoveryService uploadCleanupRecoveryService;

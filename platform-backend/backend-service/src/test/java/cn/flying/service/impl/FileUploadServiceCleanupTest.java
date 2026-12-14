@@ -115,13 +115,12 @@ class FileUploadServiceCleanupTest {
                 redisStateManager, mock(FileRemoteClient.class), support, uploadCleanupRecoveryService);
         LegacyChunkUploadService legacyService = new LegacyChunkUploadService(
                 redisStateManager, encryptionStrategyFactory, mock(FramedAeadWriter.class),
-                support, finalizationService, uploadCleanupRecoveryService);
+                support, uploadCleanupRecoveryService);
         EncryptionProperties encryptionProperties = mock(EncryptionProperties.class);
         fileUploadService = new FileUploadServiceImpl(
                 (Executor) Runnable::run,
                 eventPublisher,
                 encryptionProperties,
-                support,
                 directSessionService,
                 finalizationService,
                 uploadCleanupRecoveryService,
@@ -137,6 +136,7 @@ class FileUploadServiceCleanupTest {
                 });
 
         // Create temp directories for testing
+        support.setBaseDirectories(tempDir.resolve("uploads"), tempDir.resolve("processed"));
         uploadTempPath = tempDir.resolve("uploads").resolve(SUID).resolve(CLIENT_ID);
         processedTempPath = tempDir.resolve("processed").resolve(SUID).resolve(CLIENT_ID);
         Files.createDirectories(uploadTempPath);
@@ -235,10 +235,11 @@ class FileUploadServiceCleanupTest {
         state.setSuid(SUID);
         state.setCleanupRetryCount(0);
 
-        // Non-existent paths (already cleaned or never created)
-        Path nonExistentPath = tempDir.resolve("non_existent");
-        state.setUploadTempPath(nonExistentPath.toString());
-        state.setProcessedTempPath(nonExistentPath.toString());
+        // Non-existent paths inside allowed base dirs (already cleaned or never created)
+        Path nonExistentUploadPath = tempDir.resolve("uploads").resolve("non_existent");
+        Path nonExistentProcessedPath = tempDir.resolve("processed").resolve("non_existent");
+        state.setUploadTempPath(nonExistentUploadPath.toString());
+        state.setProcessedTempPath(nonExistentProcessedPath.toString());
 
         when(redisStateManager.getState(CLIENT_ID)).thenReturn(state);
         doNothing().when(redisStateManager).removeSession(CLIENT_ID, SUID);
@@ -359,10 +360,11 @@ class FileUploadServiceCleanupTest {
         // Act
         boolean result = invokeCleanupUploadSessionInternal(SUID, CLIENT_ID);
 
-        // Assert - Should succeed because non-existent paths are treated as already cleaned
-        assertTrue(result, "Cleanup should succeed with invalid/non-existent paths");
-        verify(redisStateManager, times(1)).removeSession(CLIENT_ID, SUID);
-        verify(redisStateManager, never()).updateState(any());
+        // Assert - Out-of-bounds paths must be rejected and increment cleanup retry count
+        assertFalse(result, "Cleanup must reject out-of-bounds temp paths");
+        assertEquals(2, state.getCleanupRetryCount());
+        verify(redisStateManager, never()).removeSession(CLIENT_ID, SUID);
+        verify(redisStateManager, times(1)).updateState(state);
     }
 
     /**

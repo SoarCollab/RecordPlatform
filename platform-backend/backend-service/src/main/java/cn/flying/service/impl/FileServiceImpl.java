@@ -24,17 +24,16 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Facade delegating file lifecycle, version chain, share command, and share metadata
  * responsibilities to focused collaborators while preserving MyBatis-Plus and transaction boundaries.
  */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements FileService {
@@ -45,11 +44,17 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
     private final ShareCommandService shareCommandService;
     private final ShareDownloadMetadataService shareDownloadMetadataService;
 
+    private final AtomicReference<FileRepositoryGateway> repositoryGatewayRef = new AtomicReference<>();
+
     /**
-     * Exposes a MyBatis-Plus repository gateway scoped to this service instance.
+     * Exposes a MyBatis-Plus repository gateway lazily bound to this service instance (or its Mockito spy).
      */
     public FileRepositoryGateway repositoryGateway() {
-        return new FileRepositoryGateway() {
+        FileRepositoryGateway existing = repositoryGatewayRef.get();
+        if (existing != null) {
+            return existing;
+        }
+        FileRepositoryGateway created = new FileRepositoryGateway() {
             @Override
             public File getById(Long id) {
                 return FileServiceImpl.this.getById(id);
@@ -95,6 +100,9 @@ public class FileServiceImpl extends ServiceImpl<FileMapper, File> implements Fi
                 return FileServiceImpl.this.getBaseMapper();
             }
         };
+        return repositoryGatewayRef.compareAndSet(null, created)
+                ? created
+                : repositoryGatewayRef.get();
     }
 
     @Override

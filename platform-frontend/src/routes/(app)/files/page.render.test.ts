@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fileApiMocks = vi.hoisted(() => ({
@@ -169,5 +175,67 @@ describe("user files page", () => {
 
     expect(view.getByText("fresh-result.pdf")).toBeTruthy();
     expect(view.queryByText("stale-page2.pdf")).toBeNull();
+  });
+
+  it("does not stick loading skeleton when silent refresh overlaps foreground load", async () => {
+    let resolvePage2!: (value: unknown) => void;
+    const page2Promise = new Promise((res) => (resolvePage2 = res));
+
+    const view = render(FilesPage);
+    await waitFor(() => expect(view.getByText("contract.pdf")).toBeTruthy());
+
+    fileApiMocks.getFiles.mockReturnValueOnce(page2Promise);
+    await fireEvent.click(view.getByRole("button", { name: "下一页" }));
+
+    // Trigger reactive silent reload via upload.completedTasks mutation while page 2 is in flight
+    uploadMocks.completedTasks = [{ id: "u-1" }] as never[];
+    await Promise.resolve();
+
+    // Only the page 2 request should have fired (silent load skipped while foreground load active)
+    expect(fileApiMocks.getFiles).toHaveBeenCalledTimes(2);
+
+    resolvePage2({
+      records: [createFileRecord("file-2", "page2-loaded.pdf")],
+      total: 15,
+    });
+    await waitFor(() =>
+      expect(view.getByText("page2-loaded.pdf")).toBeTruthy(),
+    );
+    uploadMocks.completedTasks = [];
+  });
+
+  it("clamps back to valid page when deleting the last item on the last page", async () => {
+    const view = render(FilesPage);
+    await waitFor(() => expect(view.getByText("contract.pdf")).toBeTruthy());
+
+    fileApiMocks.getFiles.mockResolvedValueOnce({
+      records: [createFileRecord("file-last", "last-on-page2.pdf")],
+      total: 11,
+    });
+    await fireEvent.click(view.getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(view.getByText("last-on-page2.pdf")).toBeTruthy(),
+    );
+
+    fileApiMocks.deleteFile.mockResolvedValueOnce(undefined);
+    fileApiMocks.getFiles
+      .mockResolvedValueOnce({ records: [], total: 10 })
+      .mockResolvedValueOnce({
+        records: [createFileRecord("file-1", "back-to-page1.pdf")],
+        total: 10,
+      });
+
+    await fireEvent.click(view.getByTitle("删除"));
+    await waitFor(() => expect(view.getByText("确认删除")).toBeTruthy());
+    await fireEvent.click(
+      within(view.getByRole("dialog")).getByRole("button", { name: "删除" }),
+    );
+
+    await waitFor(() =>
+      expect(view.getByText("back-to-page1.pdf")).toBeTruthy(),
+    );
+    expect(fileApiMocks.getFiles).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pageNum: 1, pageSize: 10 }),
+    );
   });
 });
