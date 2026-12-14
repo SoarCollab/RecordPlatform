@@ -327,6 +327,34 @@ class SecurityConfigurationTest {
         ReflectionTestUtils.invokeMethod(configuration, "onLogoutSuccess", logoutReq, logoutResp, authentication);
         assertThat(logoutResp.getContentAsString()).contains("\"code\":" + ResultEnum.SUCCESS.getCode());
         assertThat(logoutResp.getHeader("Set-Cookie")).contains("Max-Age=0");
+
+        // Fail closed with 503 when refresh family issuance or revocation throws
+        when(refreshService.issueFamily(account, "/record-platform"))
+                .thenThrow(new IllegalStateException("redis down"));
+        MockHttpServletResponse failedLoginResp = new MockHttpServletResponse();
+        ReflectionTestUtils.invokeMethod(
+                configuration, "handleLoginSuccess", "operator", authentication, failedLoginResp.getWriter(), loginReq, failedLoginResp);
+        assertThat(failedLoginResp.getStatus()).isEqualTo(503);
+        assertThat(failedLoginResp.getContentAsString()).contains("\"code\":" + ResultEnum.SERVICE_UNAVAILABLE.getCode());
+
+        MockHttpServletRequest headerLogoutReq = new MockHttpServletRequest();
+        headerLogoutReq.setContextPath("/record-platform");
+        headerLogoutReq.addHeader("Cookie", "rp_refresh_token=refresh-err");
+        when(refreshService.extractRefreshCookieHeader("rp_refresh_token=refresh-err")).thenReturn("refresh-err");
+        when(refreshService.revokeByRawToken("refresh-err")).thenThrow(new IllegalStateException("redis down"));
+        MockHttpServletResponse failedLogoutResp = new MockHttpServletResponse();
+        ReflectionTestUtils.invokeMethod(configuration, "onLogoutSuccess", headerLogoutReq, failedLogoutResp, authentication);
+        assertThat(failedLogoutResp.getStatus()).isEqualTo(503);
+        assertThat(failedLogoutResp.getContentAsString()).contains("\"code\":" + ResultEnum.SERVICE_UNAVAILABLE.getCode());
+
+        // Logout with neither valid JWT nor refresh cookie returns expired token error
+        MockHttpServletRequest emptyLogoutReq = new MockHttpServletRequest();
+        emptyLogoutReq.setContextPath("/record-platform");
+        when(refreshService.extractRefreshCookieHeader(null)).thenReturn(null);
+        MockHttpServletResponse emptyLogoutResp = new MockHttpServletResponse();
+        ReflectionTestUtils.invokeMethod(configuration, "onLogoutSuccess", emptyLogoutReq, emptyLogoutResp, authentication);
+        assertThat(emptyLogoutResp.getContentAsString())
+                .contains("\"code\":" + ResultEnum.PERMISSION_TOKEN_EXPIRED.getCode());
     }
 
     /** Invokes the private login-success handler with a writable mock servlet response. */

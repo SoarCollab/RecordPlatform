@@ -26,13 +26,13 @@ Before running RecordPlatform, ensure the following infrastructure services are 
 
 ### JDK
 
-- **Required**: JDK 21 or later
+- **Required**: JDK 25 LTS (`[25,26)`)
 - **Recommendation**: Eclipse Temurin or Amazon Corretto
 
 ```bash
 # Verify Java version
 java -version
-# Should show: openjdk version "21.x.x"
+# Should show: openjdk version "25.x.x"
 ```
 
 ### Maven

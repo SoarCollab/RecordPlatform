@@ -1,5 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildFramedAad,
@@ -258,5 +258,53 @@ describe("framedAead", () => {
       }),
     ).rejects.toThrow("Download cancelled");
     expect(cancelled).toBe(true);
+  });
+
+  it("should delegate frame decryption to CryptoWorkerPool when worker mode is available and surface auth errors", async () => {
+    const { getCryptoWorkerPool } = await import("./cryptoWorkerPool");
+    const pool = getCryptoWorkerPool();
+    const fixture = await makeFixture();
+    const importedFileDek = await importFramedFileDek(
+      btoa(String.fromCharCode(...fileDek)),
+    );
+
+    const availSpy = vi
+      .spyOn(pool, "isWorkerModeAvailable")
+      .mockReturnValue(true);
+    const decryptSpy = vi
+      .spyOn(pool, "decryptFramedFrame")
+      .mockResolvedValueOnce(fixture.plaintext.slice(0, 64 * 1024))
+      .mockResolvedValueOnce(fixture.plaintext.slice(64 * 1024));
+
+    const sink = new MemoryDownloadSink(fixture.plaintext.length, 1 << 20);
+    const metrics = new DownloadMetricsTracker();
+    await downloadFramedPart({
+      response: responseFromArbitraryChunks(fixture.encoded),
+      part: fixture.part,
+      partCount: 1,
+      encryption: fixture.encryption,
+      fileDek: importedFileDek,
+      sink,
+      metrics,
+    });
+    await sink.close();
+    expect(Array.from(sink.getData())).toEqual(Array.from(fixture.plaintext));
+    expect(decryptSpy).toHaveBeenCalledTimes(2);
+
+    decryptSpy.mockRejectedValueOnce(new Error("worker gcm tag mismatch"));
+    await expect(
+      downloadFramedPart({
+        response: responseFromArbitraryChunks(fixture.encoded),
+        part: fixture.part,
+        partCount: 1,
+        encryption: fixture.encryption,
+        fileDek: importedFileDek,
+        sink: new MemoryDownloadSink(fixture.plaintext.length, 1 << 20),
+        metrics: new DownloadMetricsTracker(),
+      }),
+    ).rejects.toThrow("认证失败");
+
+    availSpy.mockRestore();
+    decryptSpy.mockRestore();
   });
 });

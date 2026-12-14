@@ -26,13 +26,13 @@
 
 ### JDK
 
-- **要求**: JDK 21 或更高版本
+- **要求**: JDK 25 LTS（`[25,26)`）
 - **推荐**: Eclipse Temurin 或 Amazon Corretto
 
 ```bash
 # 验证 Java 版本
 java -version
-# 应显示: openjdk version "21.x.x"
+# 应显示: openjdk version "25.x.x"
 ```
 
 ### Maven

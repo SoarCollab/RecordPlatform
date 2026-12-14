@@ -21,12 +21,13 @@ RUN groupadd -g 10001 -r verifier \
 WORKDIR /app
 COPY --from=build /workspace/platform-verifier/web-verifier/target/platform-verifier-web.jar app.jar
 
-# Pre-train Project Leyden AOT cache (JEP 514) during image build for faster cold start
-RUN java -Djava.io.tmpdir=/tmp/record-platform-verifier \
+# Pre-train Project Leyden AOT cache (JEP 514) during image build with timeout and graceful fallback
+RUN timeout 180 java -Djava.io.tmpdir=/tmp/record-platform-verifier \
     -Dspring.context.exit=onRefresh \
     -XX:AOTCacheOutput=/app/app.aot \
     -jar /app/app.jar \
-    && chown 10001:10001 /app/app.aot
+    && chown 10001:10001 /app/app.aot \
+    || echo "AOT cache training skipped; starting without -XX:AOTCache"
 
 USER 10001:10001
 EXPOSE 8093

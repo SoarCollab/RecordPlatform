@@ -57,7 +57,7 @@ ENV OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
 ENV OTEL_TRACES_SAMPLER=parentbased_traceidratio
 ENV OTEL_TRACES_SAMPLER_ARG=0.1
 ENV OTEL_JAVAAGENT_ENABLED=true
-# Project Leyden AOT Cache (JEP 483/514): loaded automatically when pre-trained cache exists
+# Project Leyden AOT Cache (JEP 483/514): pre-train via scripts/build-aot-cache.sh and mount /app/app.aot at runtime
 ENV AOT_CACHE_ENABLED=true
 ENV AOT_CACHE_PATH=/app/app.aot
 

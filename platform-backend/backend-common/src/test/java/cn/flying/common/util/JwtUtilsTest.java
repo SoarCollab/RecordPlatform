@@ -833,5 +833,40 @@ class JwtUtilsTest {
                     .isGreaterThanOrEqualTo(expectedMs - 1000)
                     .isLessThanOrEqualTo(after.getTime() - before.getTime() + expectedMs + 1000);
         }
+
+        @Test
+        @DisplayName("should compute custom TTL expireTime and issue short-lived access JWT")
+        void createAccessJwt_supportsCustomTtlAndRateLimit() {
+            java.util.Date customExp = jwtUtils.expireTime(java.time.Duration.ofMinutes(15));
+            assertThat(customExp.getTime() - System.currentTimeMillis())
+                    .isBetween(14 * 60_000L, 16 * 60_000L);
+            // Zero/negative/null TTL falls back to default expireTime()
+            assertThat(jwtUtils.expireTime(null).getTime() - System.currentTimeMillis())
+                    .isGreaterThan(3600_000L);
+            assertThat(jwtUtils.expireTime(java.time.Duration.ZERO).getTime() - System.currentTimeMillis())
+                    .isGreaterThan(3600_000L);
+            assertThat(jwtUtils.expireTime(java.time.Duration.ofSeconds(-5)).getTime() - System.currentTimeMillis())
+                    .isGreaterThan(3600_000L);
+
+            when(flowUtils.limitOnceUpgradeCheck(anyString(), anyInt(), anyInt(), anyInt()))
+                    .thenReturn(true, true, false);
+            when(redisTemplate.hasKey(anyString())).thenReturn(false);
+
+            String token = jwtUtils.createAccessJwt(42L, 7L, "alice", "user", 3L, customExp);
+            assertThat(token).isNotBlank();
+            DecodedJWT decoded = jwtUtils.resolveJwt("Bearer " + token);
+            assertThat(decoded).isNotNull();
+            assertThat(jwtUtils.toId(decoded)).isEqualTo(42L);
+            assertThat(jwtUtils.toTenantId(decoded)).isEqualTo(7L);
+            assertThat(jwtUtils.toRole(decoded)).isEqualTo("user");
+            assertThat(jwtUtils.toScope(decoded)).isEqualTo("tenant");
+            assertThat(jwtUtils.toAuthVersion(decoded)).isEqualTo(3L);
+
+            String fallbackExpireToken = jwtUtils.createAccessJwt(42L, 7L, "alice", "user", 3L, null);
+            assertThat(fallbackExpireToken).isNotBlank();
+
+            String rateLimited = jwtUtils.createAccessJwt(42L, 7L, "alice", "user", 3L, customExp);
+            assertThat(rateLimited).isNull();
+        }
     }
 }

@@ -186,4 +186,117 @@ class PostQuantumProvidersTest {
         assertThat(key.algorithm()).isEqualTo("EdDSA");
         assertThat(signingRegistry.verify(manifest, signature.compactJws(), key)).isTrue();
     }
+
+    @Test
+    @DisplayName("ML-DSA-65 provider covers disabled, ephemeral dev key, mismatched pair, and malformed JWS guards")
+    void mlDsa65ProviderEdgeCasesAndValidation() throws Exception {
+        ProofCanonicalizer canonicalizer = new ProofCanonicalizer();
+        MlDsaProofSigningProperties disabledProps = new MlDsaProofSigningProperties();
+        LocalMlDsa65ProofSigningProvider disabledProvider =
+                new LocalMlDsa65ProofSigningProvider(disabledProps, canonicalizer);
+
+        assertThat(disabledProvider.diagnostics().available()).isFalse();
+        assertThat(disabledProvider.diagnostics().configurationState()).isEqualTo("disabled");
+        assertThatThrownBy(disabledProvider::requireExportEnabled).isInstanceOf(GeneralException.class);
+        assertThatThrownBy(() -> disabledProvider.sign(null, null)).isInstanceOf(GeneralException.class);
+
+        // Ephemeral dev key generation and caching
+        MlDsaProofSigningProperties ephProps = new MlDsaProofSigningProperties();
+        ephProps.setEnabled(true);
+        ephProps.setKeyId("dev-pqc");
+        ephProps.setKeyVersion(1);
+        ephProps.setKeyStatus("ACTIVE");
+        ephProps.setEphemeralDevKeyEnabled(true);
+        LocalMlDsa65ProofSigningProvider ephProvider = new LocalMlDsa65ProofSigningProvider(ephProps, canonicalizer);
+        ProofSigningKeyMetadata meta1 = ephProvider.currentKey();
+        ProofSigningKeyMetadata meta2 = ephProvider.currentKey();
+        assertThat(meta1).isEqualTo(meta2);
+        byte[] payload = "{\"id\":1}".getBytes(StandardCharsets.UTF_8);
+        ProofSignature sig = ephProvider.sign(payload, meta1);
+        assertThat(ephProvider.verify(payload, sig.compactJws(), meta1)).isTrue();
+
+        // Mismatched expected key during sign
+        ProofSigningKeyMetadata wrongMeta = new ProofSigningKeyMetadata(
+                meta1.providerId(), meta1.providerContractVersion(), meta1.signatureSuite(), meta1.proofSuite(),
+                meta1.algorithm(), "other-key", 2, meta1.publicKeySpki(), meta1.publicKeyFingerprint());
+        assertThatThrownBy(() -> ephProvider.sign(payload, wrongMeta)).isInstanceOf(GeneralException.class);
+
+        // Verify malformed inputs return false cleanly
+        assertThat(ephProvider.verify(null, sig.compactJws(), meta1)).isFalse();
+        assertThat(ephProvider.verify(payload, "", meta1)).isFalse();
+        assertThat(ephProvider.verify(payload, "only.two", meta1)).isFalse();
+        assertThat(ephProvider.verify(payload, "not!b64.abc.def", meta1)).isFalse();
+        assertThat(ephProvider.verify(payload, sig.compactJws(), wrongMeta)).isFalse();
+        ProofSigningKeyMetadata badFpMeta = new ProofSigningKeyMetadata(
+                meta1.providerId(), meta1.providerContractVersion(), meta1.signatureSuite(), meta1.proofSuite(),
+                meta1.algorithm(), meta1.keyId(), meta1.keyVersion(), meta1.publicKeySpki(), "sha256:" + "0".repeat(64));
+        assertThat(ephProvider.verify(payload, sig.compactJws(), badFpMeta)).isFalse();
+
+        // Mismatched key pair and invalid base64 produce invalid_configuration diagnostic
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("ML-DSA-65");
+        KeyPair pairA = kpg.generateKeyPair();
+        KeyPair pairB = kpg.generateKeyPair();
+        MlDsaProofSigningProperties badPairProps = new MlDsaProofSigningProperties();
+        badPairProps.setEnabled(true);
+        badPairProps.setKeyId("bad-pair");
+        badPairProps.setKeyVersion(1);
+        badPairProps.setKeyStatus("ACTIVE");
+        badPairProps.setPrivateKeyPkcs8(Base64.getEncoder().encodeToString(pairA.getPrivate().getEncoded()));
+        badPairProps.setPublicKeySpki(Base64.getEncoder().encodeToString(pairB.getPublic().getEncoded()));
+        LocalMlDsa65ProofSigningProvider badPairProvider =
+                new LocalMlDsa65ProofSigningProvider(badPairProps, canonicalizer);
+        assertThat(badPairProvider.diagnostics().available()).isFalse();
+        assertThat(badPairProvider.diagnostics().configurationState()).isEqualTo("invalid_configuration");
+
+        badPairProps.setPrivateKeyPkcs8("");
+        badPairProps.setPublicKeySpki("");
+        assertThat(badPairProvider.diagnostics().available()).isFalse();
+
+        badPairProps.setKeyStatus("DISABLED");
+        assertThat(badPairProvider.diagnostics().available()).isFalse();
+    }
+
+    @Test
+    @DisplayName("ML-KEM-768 hybrid service rejects invalid arguments, malformed envelopes, and supports empty AAD")
+    void mlKem768EdgeCasesAndValidation() {
+        CryptoAgilityProperties expProps = new CryptoAgilityProperties();
+        expProps.setProductionMode(false);
+        expProps.setAllowExperimentalWrites(true);
+        LocalMlKem768KeyEncapsulationService expKem = new LocalMlKem768KeyEncapsulationService(
+                new CryptoSuiteRegistry(expProps, new SimpleMeterRegistry()));
+        KeyPair recipient = expKem.generateKeyPair();
+        byte[] dek = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
+
+        // Null / empty AAD round-trip
+        HybridKemWrappedKey noAadWrapped = expKem.encapsulateAndWrap(dek, null, recipient.getPublic(), "kem-k2");
+        assertThat(expKem.decapsulateAndUnwrap(noAadWrapped, null, recipient.getPrivate())).isEqualTo(dek);
+
+        // Invalid encapsulate arguments
+        assertThatThrownBy(() -> expKem.encapsulateAndWrap(null, null, recipient.getPublic(), "kem-k2"))
+                .isInstanceOf(GeneralException.class);
+        assertThatThrownBy(() -> expKem.encapsulateAndWrap(dek, null, null, "kem-k2"))
+                .isInstanceOf(GeneralException.class);
+        assertThatThrownBy(() -> expKem.encapsulateAndWrap(dek, null, recipient.getPublic(), " "))
+                .isInstanceOf(GeneralException.class);
+
+        // Invalid decapsulate arguments and malformed envelope
+        assertThatThrownBy(() -> expKem.decapsulateAndUnwrap(null, null, recipient.getPrivate()))
+                .isInstanceOf(GeneralException.class);
+        assertThatThrownBy(() -> expKem.decapsulateAndUnwrap(noAadWrapped, null, null))
+                .isInstanceOf(GeneralException.class);
+
+        HybridKemWrappedKey missingCipher = new HybridKemWrappedKey(
+                CryptoSuiteIds.ML_KEM_768_DRAFT, CryptoSuiteIds.LOCAL_ML_KEM_768_PROVIDER,
+                CryptoSuiteIds.PROVIDER_CONTRACT_V1, "kem-k2", noAadWrapped.kemEncapsulationBase64(),
+                noAadWrapped.ivBase64(), "");
+        assertThatThrownBy(() -> expKem.decapsulateAndUnwrap(missingCipher, null, recipient.getPrivate()))
+                .isInstanceOf(GeneralException.class);
+
+        HybridKemWrappedKey badIv = new HybridKemWrappedKey(
+                CryptoSuiteIds.ML_KEM_768_DRAFT, CryptoSuiteIds.LOCAL_ML_KEM_768_PROVIDER,
+                CryptoSuiteIds.PROVIDER_CONTRACT_V1, "kem-k2", noAadWrapped.kemEncapsulationBase64(),
+                Base64.getEncoder().encodeToString(new byte[4]), noAadWrapped.ciphertextBase64());
+        assertThatThrownBy(() -> expKem.decapsulateAndUnwrap(badIv, null, recipient.getPrivate()))
+                .isInstanceOf(GeneralException.class);
+    }
 }

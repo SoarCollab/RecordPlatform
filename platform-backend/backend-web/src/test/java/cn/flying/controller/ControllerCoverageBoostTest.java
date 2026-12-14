@@ -362,6 +362,90 @@ class ControllerCoverageBoostTest {
         assertEquals(ResultEnum.PERMISSION_TOKEN_EXPIRED.getCode(), reused.getCode());
         assertEquals(401, reusedResponse.getStatus());
         org.junit.jupiter.api.Assertions.assertTrue(reusedResponse.getHeader("Set-Cookie").contains("Max-Age=0"));
+
+        // Cookie-only mode without cookie returns 401
+        MockHttpServletRequest noCookieReq = new MockHttpServletRequest();
+        org.springframework.mock.web.MockHttpServletResponse noCookieResp =
+                new org.springframework.mock.web.MockHttpServletResponse();
+        when(refreshTokenSessionService.isLegacyBearerRefreshAllowed()).thenReturn(false);
+        when(refreshTokenSessionService.extractRefreshCookieHeader(any())).thenReturn(null);
+        Result<RefreshTokenVO> missingCookie = authorizeController.refreshAccessToken(noCookieReq, noCookieResp);
+        assertEquals(ResultEnum.PERMISSION_TOKEN_EXPIRED.getCode(), missingCookie.getCode());
+        assertEquals(401, noCookieResp.getStatus());
+
+        // Cookie header fallback + rotate error (503) + unauthorized revokes family (401)
+        // + state error preserves rotated cookie (503) + access JWT rate limit preserves rotated cookie (429)
+        // + access JWT error preserves rotated cookie (503)
+        MockHttpServletRequest headerCookieReq = new MockHttpServletRequest();
+        headerCookieReq.setAttribute(Const.ATTR_TENANT_ID, 2L);
+        headerCookieReq.setContextPath("/record-platform");
+        headerCookieReq.addHeader("Cookie", Const.DEFAULT_REFRESH_COOKIE_NAME + "=hdr-cookie");
+        when(refreshTokenSessionService.extractRefreshCookieHeader(Const.DEFAULT_REFRESH_COOKIE_NAME + "=hdr-cookie"))
+                .thenReturn("hdr-cookie");
+        var rotatedResult = new cn.flying.service.auth.RefreshTokenSessionService.RotationResult(
+                cn.flying.service.auth.RefreshTokenSessionService.RotationStatus.ROTATED,
+                "fam-2", 1L, 2L, "alice", "user", "tenant", 0L, "new-cookie", rotatedCookie);
+        when(refreshTokenSessionService.rotate("hdr-cookie", 2L, "/record-platform"))
+                .thenThrow(new IllegalStateException("redis down"))
+                .thenReturn(rotatedResult, rotatedResult, rotatedResult, rotatedResult);
+        when(authorizationStateService.isTokenAuthorized(1L, 2L, "user", "tenant", 0L))
+                .thenReturn(false)
+                .thenThrow(new IllegalStateException("db down"))
+                .thenReturn(true, true);
+        when(jwtUtils.createAccessJwt(1L, 2L, "alice", "user", 0L, exp))
+                .thenReturn(null)
+                .thenThrow(new IllegalStateException("jwt failure"));
+
+        var respRotateErr = new org.springframework.mock.web.MockHttpServletResponse();
+        assertEquals(ResultEnum.SERVICE_UNAVAILABLE.getCode(),
+                authorizeController.refreshAccessToken(headerCookieReq, respRotateErr).getCode());
+        assertEquals(503, respRotateErr.getStatus());
+
+        var respUnauth = new org.springframework.mock.web.MockHttpServletResponse();
+        assertEquals(ResultEnum.PERMISSION_TOKEN_EXPIRED.getCode(),
+                authorizeController.refreshAccessToken(headerCookieReq, respUnauth).getCode());
+        assertEquals(401, respUnauth.getStatus());
+        verify(refreshTokenSessionService).revokeFamily("fam-2");
+
+        var respStateErr = new org.springframework.mock.web.MockHttpServletResponse();
+        assertEquals(ResultEnum.SERVICE_UNAVAILABLE.getCode(),
+                authorizeController.refreshAccessToken(headerCookieReq, respStateErr).getCode());
+        assertEquals(503, respStateErr.getStatus());
+        org.junit.jupiter.api.Assertions.assertTrue(respStateErr.getHeader("Set-Cookie").contains("new-cookie"));
+
+        var respRateLimited = new org.springframework.mock.web.MockHttpServletResponse();
+        assertEquals(ResultEnum.PERMISSION_LIMIT.getCode(),
+                authorizeController.refreshAccessToken(headerCookieReq, respRateLimited).getCode());
+        assertEquals(429, respRateLimited.getStatus());
+        org.junit.jupiter.api.Assertions.assertTrue(respRateLimited.getHeader("Set-Cookie").contains("new-cookie"));
+
+        var respJwtErr = new org.springframework.mock.web.MockHttpServletResponse();
+        assertEquals(ResultEnum.SERVICE_UNAVAILABLE.getCode(),
+                authorizeController.refreshAccessToken(headerCookieReq, respJwtErr).getCode());
+        assertEquals(503, respJwtErr.getStatus());
+        org.junit.jupiter.api.Assertions.assertTrue(respJwtErr.getHeader("Set-Cookie").contains("new-cookie"));
+    }
+
+    /** Covers TenantScopeAspect ScopedValue execution for method-level tenant switching and isolation bypass. */
+    @Test
+    void shouldCoverTenantScopeAspectWithScopedValue() throws Throwable {
+        cn.flying.aspect.TenantScopeAspect aspect = new cn.flying.aspect.TenantScopeAspect();
+        org.aspectj.lang.ProceedingJoinPoint pjp = org.mockito.Mockito.mock(org.aspectj.lang.ProceedingJoinPoint.class);
+        org.aspectj.lang.Signature sig = org.mockito.Mockito.mock(org.aspectj.lang.Signature.class);
+        when(pjp.getSignature()).thenReturn(sig);
+        when(sig.toShortString()).thenReturn("SampleService.run()");
+        when(pjp.proceed()).thenAnswer(invocation ->
+                TenantContext.isScopedValueBound() + ":" + TenantContext.getTenantId() + ":" + TenantContext.isIgnoreIsolation());
+
+        cn.flying.common.annotation.TenantScope annotation =
+                org.mockito.Mockito.mock(cn.flying.common.annotation.TenantScope.class);
+        when(annotation.tenantId()).thenReturn(77L);
+        when(annotation.ignoreIsolation()).thenReturn(true);
+
+        TenantContext.setTenantId(1L);
+        Object result = aspect.handleTenantScope(pjp, annotation);
+        assertEquals("true:77:true", result);
+        assertEquals(1L, TenantContext.getTenantId());
     }
 
     /**

@@ -407,5 +407,33 @@ class TenantContextTest {
             assertThat(TenantContext.isScopedValueBound()).isFalse();
             assertThat(TenantContext.getTenantId()).isNull();
         }
+
+        @Test
+        @DisplayName("should isolate scoped overrides, clear both channels, and propagate checked exceptions")
+        void scopedValue_overridesClearAndCheckedAction() throws Exception {
+            TenantContext.setTenantId(10L);
+            String value = TenantContext.callWithContextChecked(20L, false, () -> {
+                assertThat(TenantContext.getTenantId()).isEqualTo(20L);
+                TenantContext.setTenantId(21L);
+                assertThat(TenantContext.getTenantId()).isEqualTo(21L);
+                TenantContext.setIgnoreIsolation(true);
+                assertThat(TenantContext.isIgnoreIsolation()).isTrue();
+                TenantContext.clearIgnoreIsolation();
+                assertThat(TenantContext.isIgnoreIsolation()).isFalse();
+                TenantContext.clear();
+                assertThat(TenantContext.getTenantId()).isNull();
+                return "ok";
+            });
+            assertThat(value).isEqualTo("ok");
+            // clear() inside scope also cleared ThreadLocal fallback so stale tenant never resurrects
+            assertThat(TenantContext.getTenantId()).isNull();
+
+            assertThatThrownBy(() -> TenantContext.callWithContextChecked(30L, true, () -> {
+                assertThat(TenantContext.getTenantId()).isEqualTo(30L);
+                assertThat(TenantContext.isIgnoreIsolation()).isTrue();
+                throw new java.io.IOException("checked boom");
+            })).isInstanceOf(java.io.IOException.class).hasMessage("checked boom");
+            assertThat(TenantContext.isScopedValueBound()).isFalse();
+        }
     }
 }

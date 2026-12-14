@@ -426,8 +426,11 @@ public class SecurityConfiguration {
                 try {
                     refreshRevoked = refreshTokenSessionService.revokeByRawToken(rawRefreshCookie);
                 } catch (RuntimeException exception) {
-                    log.warn("Failed to revoke refresh token family during logout: exceptionType={}",
+                    log.error("Failed to revoke refresh token family during logout: exceptionType={}",
                             exception.getClass().getSimpleName());
+                    response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                    writer.write(Result.error(ResultEnum.SERVICE_UNAVAILABLE, tracePayload(request, null)).toJson());
+                    return;
                 }
             }
             response.addHeader(

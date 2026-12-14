@@ -380,5 +380,47 @@ describe("scope-bound authentication transport", () => {
     expect(refreshed?.token).toBe("refreshed-token");
     expect(client.getToken()).toBe("refreshed-token");
     expect(localStorage.getItem(client.TOKEN_KEY)).toBeNull();
+
+    // Concurrent silentRefreshSession calls share a single in-flight request
+    helpers.clearMemoryCredential();
+    const [r1, r2] = await Promise.all([
+      auth.silentRefreshSession("platform"),
+      auth.silentRefreshSession("platform"),
+    ]);
+    expect(r1?.token).toBe("refreshed-token");
+    expect(r2?.token).toBe("refreshed-token");
+
+    // Failed silent refresh clears stale token & returns null
+    helpers.clearMemoryCredential();
+    server.use(
+      http.post(`${base}/auth/tokens/refresh`, () =>
+        HttpResponse.json(
+          { code: 40100, message: "expired", data: null },
+          { status: 401 },
+        ),
+      ),
+    );
+    const failed = await auth.silentRefreshSession("tenant");
+    expect(failed).toBeNull();
+    expect(client.getToken()).toBeNull();
+
+    // Capabilities endpoint discovery
+    server.use(
+      http.get(`${base}/auth/capabilities`, () =>
+        HttpResponse.json({
+          code: 200,
+          data: {
+            sessionMode: "DUAL",
+            refreshCookieEnabled: true,
+            passkeyEnabled: false,
+            oidcEnabled: false,
+            oidcProviders: [],
+          },
+        }),
+      ),
+    );
+    const caps = await auth.getAuthCapabilities();
+    expect(caps.sessionMode).toBe("DUAL");
+    expect(caps.refreshCookieEnabled).toBe(true);
   });
 });

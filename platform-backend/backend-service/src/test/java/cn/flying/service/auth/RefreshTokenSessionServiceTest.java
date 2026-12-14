@@ -235,6 +235,38 @@ class RefreshTokenSessionServiceTest {
         assertThat(Optional.empty()).isEmpty();
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void coversInvalidInputsMalformedPayloadsAndCookiePathOverrides() {
+        assertThat(service.rotate(" ", 1L, "").status()).isEqualTo(RefreshTokenSessionService.RotationStatus.INVALID);
+        assertThat(service.revokeByRawToken(" ")).isFalse();
+        service.revokeFamily(" ");
+
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(null, List.of("INVALID"), List.of("ROTATED", "fam", "not-a-num", "1", "a", "user", "tenant", "0"));
+        assertThat(service.rotate("tok1", 1L, "").status()).isEqualTo(RefreshTokenSessionService.RotationStatus.INVALID);
+        assertThat(service.rotate("tok2", 1L, "").status()).isEqualTo(RefreshTokenSessionService.RotationStatus.INVALID);
+        assertThat(service.rotate("tok3", 1L, "").status()).isEqualTo(RefreshTokenSessionService.RotationStatus.INVALID);
+
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(anyString())).thenReturn(null, "malformed-without-pipes");
+        assertThat(service.revokeByRawToken("missing-tok")).isFalse();
+        assertThat(service.revokeByRawToken("bad-tok")).isFalse();
+
+        assertThat(service.extractRefreshCookieHeader(null)).isNull();
+        assertThat(service.extractRefreshCookieHeader("malformed; other=1; rp_refresh_token=   ")).isNull();
+        assertThat(service.sessionMode()).isEqualTo(AuthSessionProperties.SessionMode.DUAL);
+
+        // Trailing slash contextPath & explicit cookiePath override & minimum TTL clamping
+        assertThat(service.buildClearCookie("/record-platform/").getPath()).isEqualTo("/record-platform/api/v1/auth");
+        properties.setCookiePath("/custom/auth");
+        assertThat(service.buildRefreshCookie("v", "/ignored").getPath()).isEqualTo("/custom/auth");
+        properties.setAccessTokenTtlMinutes(0);
+        properties.setRefreshTokenTtlDays(-1);
+        assertThat(service.accessTokenTtl()).isEqualTo(java.time.Duration.ofMinutes(1));
+        assertThat(properties.refreshTokenTtl()).isEqualTo(java.time.Duration.ofDays(1));
+    }
+
     private Account sampleAccount() {
         Account account = new Account();
         account.setId(100L);

@@ -126,4 +126,98 @@ describe("CryptoWorkerPool", () => {
     expect(singleton).toBe(getCryptoWorkerPool());
     resetCryptoWorkerPool();
   });
+
+  it("handles worker onerror, postMessage throw, invalid payloads, slot reuse, and init fallback", async () => {
+    vi.stubGlobal("Worker", FakeCryptoWorker);
+
+    // 1. Worker factory failure falls back cleanly
+    const brokenFactoryPool = new CryptoWorkerPool({
+      maxWorkers: 1,
+      workerFactory: () => {
+        throw new Error("CSP blocked worker");
+      },
+    });
+    await expect(
+      brokenFactoryPool.sha256Hex(new Uint8Array([1, 2]).buffer),
+    ).rejects.toThrow("Crypto worker pool unavailable");
+    expect(brokenFactoryPool.isWorkerModeAvailable()).toBe(false);
+    // Subsequent call automatically runs on main-thread fallback
+    const fallbackHex = await brokenFactoryPool.sha256Hex(
+      new Uint8Array([1, 2]).buffer,
+    );
+    expect(fallbackHex).toMatch(/^[0-9a-f]{64}$/);
+
+    // 2. Worker emits invalid payload shapes
+    const badPayloadPool = new CryptoWorkerPool({
+      maxWorkers: 1,
+      workerFactory: () =>
+        new FakeCryptoWorker((req) => ({
+          id: req.id,
+          ok: true,
+        })) as unknown as Worker,
+    });
+    await expect(
+      badPayloadPool.sha256Hex(new Uint8Array([1]).buffer),
+    ).rejects.toThrow("invalid SHA-256 payload");
+    await expect(
+      badPayloadPool.decryptFramedFrame({
+        fileDek: {} as CryptoKey,
+        fileNonce: new Uint8Array(16),
+        chunkIndex: 0,
+        chunkCount: 1,
+        frameIndex: 0,
+        frameCount: 1,
+        plainLength: 1,
+        chunkPlainSize: 1,
+        ciphertext: new Uint8Array(17),
+      }),
+    ).rejects.toThrow("invalid plaintext payload");
+    badPayloadPool.terminate();
+
+    // 3. Worker onerror rejects in-flight jobs & postMessage throw rejects cleanly
+    let activeWorker: FakeCryptoWorker | null = null;
+    const crashingPool = new CryptoWorkerPool({
+      maxWorkers: 1,
+      workerFactory: () => {
+        const w = new FakeCryptoWorker((req) => ({ id: req.id, ok: true }));
+        w.postMessage = (msg) => {
+          if (msg.id === 1) {
+            queueMicrotask(() => {
+              w.onerror?.({ message: "worker crash" } as ErrorEvent);
+            });
+          } else {
+            throw new Error("detached buffer");
+          }
+        };
+        activeWorker = w;
+        return w as unknown as Worker;
+      },
+    });
+    await expect(
+      crashingPool.sha256Hex(new Uint8Array([9]).buffer),
+    ).rejects.toThrow("worker crash");
+    await expect(
+      crashingPool.sha256Hex(new Uint8Array([9]).buffer),
+    ).rejects.toThrow("detached buffer");
+    expect(activeWorker).not.toBeNull();
+    crashingPool.terminate();
+
+    // 4. Least-loaded slot selection across capped pool
+    const multiPool = new CryptoWorkerPool({
+      maxWorkers: 2,
+      workerFactory: () =>
+        new FakeCryptoWorker((req) => ({
+          id: req.id,
+          ok: true,
+          hex: `ok-${req.id}`,
+        })) as unknown as Worker,
+    });
+    const results = await Promise.all([
+      multiPool.sha256Hex(new Uint8Array([1]).buffer),
+      multiPool.sha256Hex(new Uint8Array([2]).buffer),
+      multiPool.sha256Hex(new Uint8Array([3]).buffer),
+    ]);
+    expect(results).toEqual(["ok-1", "ok-2", "ok-3"]);
+    multiPool.terminate();
+  });
 });

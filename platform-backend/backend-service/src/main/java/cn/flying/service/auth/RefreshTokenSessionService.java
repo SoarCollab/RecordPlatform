@@ -236,26 +236,31 @@ public class RefreshTokenSessionService {
 
         String outcome = String.valueOf(result.getFirst());
         if ("ROTATED".equals(outcome) && result.size() == 8) {
-            incrementMetric("app.auth.refresh.rotated");
-            String familyId = String.valueOf(result.get(1));
-            Long userId = Long.valueOf(String.valueOf(result.get(2)));
-            Long tenantId = Long.valueOf(String.valueOf(result.get(3)));
-            String username = String.valueOf(result.get(4));
-            String role = String.valueOf(result.get(5));
-            String scope = String.valueOf(result.get(6));
-            Long authVersion = Long.valueOf(String.valueOf(result.get(7)));
-            ResponseCookie rotatedCookie = buildRefreshCookie(newRawToken, contextPath);
-            return new RotationResult(
-                    RotationStatus.ROTATED,
-                    familyId,
-                    userId,
-                    tenantId,
-                    username,
-                    role,
-                    scope,
-                    authVersion,
-                    newRawToken,
-                    rotatedCookie);
+            try {
+                String familyId = String.valueOf(result.get(1));
+                Long userId = Long.valueOf(String.valueOf(result.get(2)));
+                Long tenantId = Long.valueOf(String.valueOf(result.get(3)));
+                String username = String.valueOf(result.get(4));
+                String role = String.valueOf(result.get(5));
+                String scope = String.valueOf(result.get(6));
+                Long authVersion = Long.valueOf(String.valueOf(result.get(7)));
+                incrementMetric("app.auth.refresh.rotated");
+                ResponseCookie rotatedCookie = buildRefreshCookie(newRawToken, contextPath);
+                return new RotationResult(
+                        RotationStatus.ROTATED,
+                        familyId,
+                        userId,
+                        tenantId,
+                        username,
+                        role,
+                        scope,
+                        authVersion,
+                        newRawToken,
+                        rotatedCookie);
+            } catch (NumberFormatException exception) {
+                log.warn("Malformed numeric field in refresh rotation payload; rejecting token");
+                return RotationResult.invalid();
+            }
         }
 
         if ("REUSE_DETECTED".equals(outcome)) {

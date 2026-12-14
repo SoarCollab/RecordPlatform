@@ -28,6 +28,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Pattern;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -142,7 +143,7 @@ public class AuthorizeController {
     @PostMapping("/tokens/refresh")
     @Operation(summary = "刷新访问令牌（REST）")
     public Result<RefreshTokenVO> refreshAccessToken(HttpServletRequest request, HttpServletResponse response) {
-        if (refreshTokenSessionService != null && refreshTokenSessionService.isCookieSessionEnabled()) {
+        if (refreshTokenSessionService.isCookieSessionEnabled()) {
             String rawRefreshCookie = extractRefreshCookie(request);
             if (rawRefreshCookie != null) {
                 return refreshByCookie(rawRefreshCookie, request, response);
@@ -156,7 +157,7 @@ public class AuthorizeController {
     }
 
     private String extractRefreshCookie(HttpServletRequest request) {
-        if (request == null || refreshTokenSessionService == null) {
+        if (request == null) {
             return null;
         }
         Cookie[] cookies = request.getCookies();
@@ -209,9 +210,14 @@ public class AuthorizeController {
                 return Result.error(ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
             }
         } catch (RuntimeException exception) {
+            // Preserve the rotated cookie so retrying after transient state failure does not trigger reuse revocation.
+            response.addHeader(HttpHeaders.SET_COOKIE, rotation.cookie().toString());
             response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
             return Result.error(ResultEnum.SERVICE_UNAVAILABLE, null);
         }
+
+        // Old refresh token has been rotated; always emit the replacement cookie before minting access JWT.
+        response.addHeader(HttpHeaders.SET_COOKIE, rotation.cookie().toString());
 
         Date accessExpire = jwtUtils.expireTime(refreshTokenSessionService.accessTokenTtl());
         String newAccessToken;
@@ -229,11 +235,10 @@ public class AuthorizeController {
         }
 
         if (newAccessToken == null) {
-            response.setStatus(429);
+            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             return Result.error(ResultEnum.PERMISSION_LIMIT, null);
         }
 
-        response.addHeader(HttpHeaders.SET_COOKIE, rotation.cookie().toString());
         return Result.success(new RefreshTokenVO(newAccessToken, accessExpire));
     }
 
