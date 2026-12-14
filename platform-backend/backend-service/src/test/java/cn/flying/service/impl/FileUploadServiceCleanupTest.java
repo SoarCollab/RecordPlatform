@@ -5,12 +5,21 @@ import cn.flying.dao.vo.file.FileUploadState;
 import cn.flying.service.FileService;
 import cn.flying.service.QuotaService;
 import cn.flying.service.assistant.FileUploadRedisStateManager;
+import cn.flying.service.encryption.EncryptionProperties;
 import cn.flying.service.encryption.EncryptionStrategyFactory;
+import cn.flying.service.encryption.FramedAeadWriter;
+import cn.flying.service.manifest.ChunkManifestService;
+import cn.flying.service.manifest.FramedManifestFinalizationService;
+import cn.flying.service.remote.FileRemoteClient;
+import cn.flying.service.upload.DirectUploadFinalizationService;
+import cn.flying.service.upload.DirectUploadSessionService;
+import cn.flying.service.upload.LegacyChunkUploadService;
+import cn.flying.service.upload.UploadCleanupRecoveryService;
+import cn.flying.service.upload.UploadSessionSupport;
 import cn.flying.test.builders.FileUploadStateTestBuilder;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -19,12 +28,11 @@ import org.mockito.quality.Strictness;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
-import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -62,7 +70,7 @@ class FileUploadServiceCleanupTest {
     @Mock
     private RLock finalizationLock;
 
-    @InjectMocks
+    private UploadCleanupRecoveryService uploadCleanupRecoveryService;
     private FileUploadServiceImpl fileUploadService;
 
     @TempDir
@@ -95,7 +103,28 @@ class FileUploadServiceCleanupTest {
     @BeforeEach
     void setUp() throws IOException {
         FileUploadStateTestBuilder.resetClientIdCounter();
-        ReflectionTestUtils.setField(fileUploadService, "eventPublisher", eventPublisher);
+        UploadSessionSupport support = new UploadSessionSupport(
+                redisStateManager, fileService, quotaService, redissonClient,
+                mock(FileRemoteClient.class), mock(FramedManifestFinalizationService.class));
+        DirectUploadFinalizationService finalizationService = new DirectUploadFinalizationService(
+                redisStateManager, fileService, quotaService, mock(FileRemoteClient.class),
+                mock(ChunkManifestService.class), support);
+        uploadCleanupRecoveryService = new UploadCleanupRecoveryService(
+                redisStateManager, fileService, support, finalizationService);
+        DirectUploadSessionService directSessionService = new DirectUploadSessionService(
+                redisStateManager, mock(FileRemoteClient.class), support, uploadCleanupRecoveryService);
+        LegacyChunkUploadService legacyService = new LegacyChunkUploadService(
+                redisStateManager, encryptionStrategyFactory, mock(FramedAeadWriter.class),
+                support, uploadCleanupRecoveryService);
+        EncryptionProperties encryptionProperties = mock(EncryptionProperties.class);
+        fileUploadService = new FileUploadServiceImpl(
+                (Executor) Runnable::run,
+                eventPublisher,
+                encryptionProperties,
+                directSessionService,
+                finalizationService,
+                uploadCleanupRecoveryService,
+                legacyService);
         lenient().when(redissonClient.getLock(anyString())).thenReturn(finalizationLock);
         lenient().when(finalizationLock.tryLock()).thenReturn(true);
         lenient().when(redisStateManager.executeWithSessionStateLock(anyString(), any()))
@@ -107,6 +136,7 @@ class FileUploadServiceCleanupTest {
                 });
 
         // Create temp directories for testing
+        support.setBaseDirectories(tempDir.resolve("uploads"), tempDir.resolve("processed"));
         uploadTempPath = tempDir.resolve("uploads").resolve(SUID).resolve(CLIENT_ID);
         processedTempPath = tempDir.resolve("processed").resolve(SUID).resolve(CLIENT_ID);
         Files.createDirectories(uploadTempPath);
@@ -205,10 +235,11 @@ class FileUploadServiceCleanupTest {
         state.setSuid(SUID);
         state.setCleanupRetryCount(0);
 
-        // Non-existent paths (already cleaned or never created)
-        Path nonExistentPath = tempDir.resolve("non_existent");
-        state.setUploadTempPath(nonExistentPath.toString());
-        state.setProcessedTempPath(nonExistentPath.toString());
+        // Non-existent paths inside allowed base dirs (already cleaned or never created)
+        Path nonExistentUploadPath = tempDir.resolve("uploads").resolve("non_existent");
+        Path nonExistentProcessedPath = tempDir.resolve("processed").resolve("non_existent");
+        state.setUploadTempPath(nonExistentUploadPath.toString());
+        state.setProcessedTempPath(nonExistentProcessedPath.toString());
 
         when(redisStateManager.getState(CLIENT_ID)).thenReturn(state);
         doNothing().when(redisStateManager).removeSession(CLIENT_ID, SUID);
@@ -329,10 +360,11 @@ class FileUploadServiceCleanupTest {
         // Act
         boolean result = invokeCleanupUploadSessionInternal(SUID, CLIENT_ID);
 
-        // Assert - Should succeed because non-existent paths are treated as already cleaned
-        assertTrue(result, "Cleanup should succeed with invalid/non-existent paths");
-        verify(redisStateManager, times(1)).removeSession(CLIENT_ID, SUID);
-        verify(redisStateManager, never()).updateState(any());
+        // Assert - Out-of-bounds paths must be rejected and increment cleanup retry count
+        assertFalse(result, "Cleanup must reject out-of-bounds temp paths");
+        assertEquals(2, state.getCleanupRetryCount());
+        verify(redisStateManager, never()).removeSession(CLIENT_ID, SUID);
+        verify(redisStateManager, times(1)).updateState(state);
     }
 
     /**
@@ -422,14 +454,10 @@ class FileUploadServiceCleanupTest {
     // ==================== Helper Methods ====================
 
     /**
-     * Invokes the private cleanupUploadSessionInternal method using reflection
+     * Invokes {@link UploadCleanupRecoveryService#cleanupUploadSessionInternal(String, String)} directly.
      */
-    private boolean invokeCleanupUploadSessionInternal(String suid, String clientId) throws Exception {
-        Method method = FileUploadServiceImpl.class.getDeclaredMethod(
-            "cleanupUploadSessionInternal", String.class, String.class
-        );
-        method.setAccessible(true);
-        return (boolean) method.invoke(fileUploadService, suid, clientId);
+    private boolean invokeCleanupUploadSessionInternal(String suid, String clientId) {
+        return uploadCleanupRecoveryService.cleanupUploadSessionInternal(suid, clientId);
     }
 
     /**

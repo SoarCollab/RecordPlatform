@@ -3,8 +3,11 @@ package cn.flying.service.proof;
 import cn.flying.dao.vo.file.ProofBundleVO;
 
 /**
- * Exports verifier-ready proof bundles from persisted attestation data.
+ * Exports verifier-ready unsigned JSON proof bundles from persisted attestation data.
+ *
+ * @deprecated Scheduled for sunset in favor of signed Ed25519 JWS ZIP proof bundles.
  */
+@Deprecated(since = "Wave-E3", forRemoval = false)
 public interface ProofBundleService {
 
     /**

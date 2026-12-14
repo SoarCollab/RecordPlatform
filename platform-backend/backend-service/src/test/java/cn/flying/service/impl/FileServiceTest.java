@@ -33,6 +33,12 @@ import cn.flying.platformapi.response.FileDetailVO;
 import cn.flying.service.FileService;
 import cn.flying.service.QuotaService;
 import cn.flying.service.ShareAuditService;
+import cn.flying.service.file.FileCommandService;
+import cn.flying.service.file.FileFinalizationClaimSupport;
+import cn.flying.service.file.FileVersionChainService;
+import cn.flying.service.file.ShareCommandService;
+import cn.flying.service.file.ShareDownloadMetadataService;
+import cn.flying.service.file.ShareValidationSupport;
 import cn.flying.service.key.FileKeyEnvelopeService;
 import cn.flying.service.key.FileKeyGrantAccessKind;
 import cn.flying.service.key.FileKeyGrantEnvelopeBinding;
@@ -56,7 +62,6 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -152,7 +157,8 @@ class FileServiceTest {
     @Mock
     private ProofBundleIssuanceMapper proofBundleIssuanceMapper;
 
-    @InjectMocks
+    private FileVersionChainService versionChainService;
+    private FileFinalizationClaimSupport claimSupport;
     private FileServiceImpl fileService;
 
     // Pre-created mock results to avoid stubbing issues
@@ -186,6 +192,22 @@ class FileServiceTest {
     @BeforeEach
     void setUp() {
         FileTestBuilder.resetIdCounter();
+        versionChainService = new FileVersionChainService(
+                redissonClient, quotaService, transactionTemplate, proofBundleIssuanceMapper);
+        claimSupport = new FileFinalizationClaimSupport(
+                transactionTemplate, fileKeyEnvelopeService, versionChainService);
+        FileCommandService commandService = new FileCommandService(
+                fileRemoteClient, sagaOrchestrator, cacheManager, claimSupport, versionChainService);
+        ShareValidationSupport shareValidation = new ShareValidationSupport(fileShareMapper);
+        ShareCommandService shareCommandService = new ShareCommandService(
+                fileRemoteClient, fileShareMapper, fileSourceMapper, shareAuditService,
+                fileKeyEnvelopeService, shareValidation);
+        ShareDownloadMetadataService shareDownloadMetadataService = new ShareDownloadMetadataService(
+                fileRemoteClient, fileShareMapper, fileKeyEnvelopeService, fileKeyGrantService,
+                chunkManifestService, manifestGovernanceStatusService, shareValidation);
+        fileService = new FileServiceImpl(
+                versionChainService, claimSupport, commandService,
+                shareCommandService, shareDownloadMetadataService);
         ReflectionTestUtils.setField(fileService, "baseMapper", fileMapper);
         lenient().when(fileKeyEnvelopeService.resolveShareGrantBinding(any(), anyString(), any()))
                 .thenReturn(Optional.of(keyGrantBinding));
@@ -254,7 +276,8 @@ class FileServiceTest {
             List<String> fileHashes = List.of(FILE_HASH);
             int expireMinutes = 60;
 
-            when(fileMapper.selectCount(any())).thenReturn(1L);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH)));
             setupShareResultSuccess(SHARE_CODE);
             when(fileRemoteClient.shareFiles(any())).thenReturn(shareResult);
             when(fileShareMapper.selectTenantIdByShareCodeGlobally(SHARE_CODE)).thenReturn(null);
@@ -289,7 +312,8 @@ class FileServiceTest {
             // Given
             List<String> fileHashes = List.of(FILE_HASH);
 
-            when(fileMapper.selectCount(any())).thenReturn(1L);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH)));
             setupShareResultSuccess(SHARE_CODE);
             when(fileRemoteClient.shareFiles(any())).thenReturn(shareResult);
             when(fileShareMapper.selectTenantIdByShareCodeGlobally(SHARE_CODE)).thenReturn(null);
@@ -316,7 +340,8 @@ class FileServiceTest {
         @Test
         @DisplayName("should not log raw share code after creation")
         void shouldNotLogRawShareCodeAfterCreation() {
-            when(fileMapper.selectCount(any())).thenReturn(1L);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH)));
             setupShareResultSuccess(SHARE_CODE);
             when(fileRemoteClient.shareFiles(any())).thenReturn(shareResult);
             when(fileShareMapper.selectTenantIdByShareCodeGlobally(SHARE_CODE)).thenReturn(null);
@@ -393,13 +418,35 @@ class FileServiceTest {
         void shouldRejectSharingUnownedFiles() {
             // Given
             List<String> fileHashes = List.of(FILE_HASH);
-            when(fileMapper.selectCount(any())).thenReturn(0L); // User doesn't own the file
+            when(fileMapper.selectList(any())).thenReturn(List.of()); // User doesn't own the file
 
             // When & Then
             GeneralException ex = assertThrows(GeneralException.class, () ->
                     fileService.generateSharingCode(USER_ID, fileHashes, 60, ShareType.PUBLIC.getCode()));
 
             assertEquals(ResultEnum.PERMISSION_UNAUTHORIZED.getCode(), ex.getResultEnum().getCode());
+        }
+
+        @Test
+        @DisplayName("should allow sharing when user owns multiple records sharing the same file hash")
+        void shouldAllowSharingWhenUserOwnsMultipleRecordsWithSameHash() {
+            List<String> fileHashes = List.of(FILE_HASH);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH),
+                    new File().setId(2L).setUid(USER_ID).setFileHash(FILE_HASH)));
+            setupShareResultSuccess(SHARE_CODE);
+            when(fileRemoteClient.shareFiles(any())).thenReturn(shareResult);
+            when(fileShareMapper.selectTenantIdByShareCodeGlobally(SHARE_CODE)).thenReturn(null);
+            doAnswer(inv -> {
+                FileShare fs = inv.getArgument(0);
+                fs.setId(1L);
+                return 1;
+            }).when(fileShareMapper).insert(any(FileShare.class));
+
+            String result = fileService.generateSharingCode(USER_ID, fileHashes, 60, ShareType.PUBLIC.getCode());
+
+            assertEquals(SHARE_CODE, result);
+            verify(fileShareMapper).insert(any(FileShare.class));
         }
     }
 
@@ -1625,7 +1672,7 @@ class FileServiceTest {
 
             when(fileShareMapper.selectByShareCode(SHARE_CODE)).thenReturn(share);
             when(fileMapper.selectList(any())).thenReturn(List.of(sourceFile));
-            when(fileSourceMapper.selectByFileId(99L, 1L)).thenReturn(null);
+            when(fileSourceMapper.selectByFileIds(List.of(99L), 1L)).thenReturn(List.of());
             when(fileMapper.insert(any(File.class))).thenReturn(1);
 
             MDC.put(Const.ATTR_USER_ID, String.valueOf(USER_ID));
@@ -2603,16 +2650,14 @@ class FileServiceTest {
          */
         @Test
         void requireContentHashShouldRejectMalformedMetadataAndNormalizeValidHash() {
-            String normalized = ReflectionTestUtils.invokeMethod(
-                    fileService,
-                    "requireContentHash",
+            String normalized = claimSupport.requireContentHash(
                     "{\"contentHash\":\"  SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  \"}");
             assertEquals(CONTENT_HASH, normalized);
 
             for (String invalid : List.of("{", "null", "{\"contentHash\":42}", "{\"contentHash\":\"bad\"}")) {
                 GeneralException error = assertThrows(
                         GeneralException.class,
-                        () -> ReflectionTestUtils.invokeMethod(fileService, "requireContentHash", invalid));
+                        () -> claimSupport.requireContentHash(invalid));
                 assertEquals(ResultEnum.FILE_RECORD_ERROR, error.getResultEnum());
             }
         }
@@ -2819,34 +2864,29 @@ class FileServiceTest {
          */
         @Test
         void proofLifecycleLockShouldHandleFirstVersionAndFailClosedOnMissingAnchor() {
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileService,
-                    "lockProofLifecycleVersionGroupBeforeFileMutation",
-                    new File().setVersion(null)));
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileService,
-                    "lockProofLifecycleVersionGroupBeforeFileMutation",
-                    new File().setVersion(1)));
+            var repo = fileService.repositoryGateway();
+            assertDoesNotThrow(() -> versionChainService.lockProofLifecycleVersionGroupBeforeFileMutation(
+                    new File().setVersion(null), repo));
+            assertDoesNotThrow(() -> versionChainService.lockProofLifecycleVersionGroupBeforeFileMutation(
+                    new File().setVersion(1), repo));
 
             GeneralException missingTenant = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileService, "lockProofLifecycleVersionGroup", null, 7001L, "missing chain"));
+                    () -> versionChainService.lockProofLifecycleVersionGroup(
+                            null, 7001L, "missing chain", repo));
             GeneralException missingGroup = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileService, "lockProofLifecycleVersionGroup", 2L, null, "missing chain"));
+                    () -> versionChainService.lockProofLifecycleVersionGroup(
+                            2L, null, "missing chain", repo));
             when(fileMapper.lockVersionGroupForProofLifecycle(2L, 7001L)).thenReturn(null, 7001L, 7001L);
             GeneralException missingAnchor = assertThrows(
                     GeneralException.class,
-                    () -> ReflectionTestUtils.invokeMethod(
-                            fileService, "lockProofLifecycleVersionGroup", 2L, 7001L, "missing chain"));
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileService, "lockProofLifecycleVersionGroup", 2L, 7001L, "missing chain"));
-            assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(
-                    fileService,
-                    "lockProofLifecycleVersionGroupBeforeFileMutation",
-                    new File().setTenantId(2L).setVersionGroupId(7001L).setVersion(2)));
+                    () -> versionChainService.lockProofLifecycleVersionGroup(
+                            2L, 7001L, "missing chain", repo));
+            assertDoesNotThrow(() -> versionChainService.lockProofLifecycleVersionGroup(
+                    2L, 7001L, "missing chain", repo));
+            assertDoesNotThrow(() -> versionChainService.lockProofLifecycleVersionGroupBeforeFileMutation(
+                    new File().setTenantId(2L).setVersionGroupId(7001L).setVersion(2), repo));
 
             assertEquals(ResultEnum.FILE_RECORD_ERROR, missingTenant.getResultEnum());
             assertEquals(ResultEnum.FILE_RECORD_ERROR, missingGroup.getResultEnum());
@@ -2866,8 +2906,8 @@ class FileServiceTest {
             when(fileMapper.lockVersionGroupForProofLifecycle(2L, 7001L)).thenReturn(7001L);
             when(fileMapper.selectList(any())).thenReturn(List.of());
 
-            ReflectionTestUtils.invokeMethod(
-                    fileService, "markOlderProofIssuancesSuperseded", completedVersion);
+            versionChainService.markOlderProofIssuancesSuperseded(
+                    completedVersion, fileService.repositoryGateway());
 
             verify(fileMapper).selectList(any());
             verifyNoInteractions(proofBundleIssuanceMapper);
@@ -2895,9 +2935,10 @@ class FileServiceTest {
                     new File().setId(3002L)));
 
             ReflectionTestUtils.invokeMethod(
-                    fileService,
+                    versionChainService,
                     "markOlderProofIssuancesSuperseded",
-                    completedVersion);
+                    completedVersion,
+                    fileService.repositoryGateway());
 
             @SuppressWarnings("rawtypes")
             ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper> wrapperCaptor =
@@ -2933,10 +2974,8 @@ class FileServiceTest {
                     .setVersionGroupId(3001L)
                     .setVersion(1);
 
-            ReflectionTestUtils.invokeMethod(
-                    fileService,
-                    "markOlderProofIssuancesSuperseded",
-                    firstVersion);
+            versionChainService.markOlderProofIssuancesSuperseded(
+                    firstVersion, fileService.repositoryGateway());
 
             verify(fileMapper, never()).selectList(any());
             verifyNoInteractions(proofBundleIssuanceMapper);
@@ -2953,7 +2992,8 @@ class FileServiceTest {
         @Test
         @DisplayName("should throw blockchain error when share code is empty")
         void shouldThrowBlockchainErrorWhenShareCodeIsEmpty() {
-            when(fileMapper.selectCount(any())).thenReturn(1L);
+            when(fileMapper.selectList(any())).thenReturn(List.of(
+                    new File().setId(1L).setUid(USER_ID).setFileHash(FILE_HASH)));
             when(fileRemoteClient.shareFiles(any())).thenReturn(Result.success(""));
 
             GeneralException ex = assertThrows(GeneralException.class, () ->

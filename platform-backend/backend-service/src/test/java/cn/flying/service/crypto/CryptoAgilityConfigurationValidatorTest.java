@@ -1,5 +1,6 @@
-package cn.flying.service.key;
+package cn.flying.service.crypto;
 
+import cn.flying.service.key.CryptoSuitePolicyService;
 import cn.flying.service.proof.signed.ProofSigningProviderRegistry;
 import org.junit.jupiter.api.Test;
 

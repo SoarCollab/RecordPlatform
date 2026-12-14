@@ -341,8 +341,15 @@ attestation:
     claim-lease-seconds: 120
     candidate-max-attempts: 3
 
+# Legacy proxy chunk upload sunset switch (use presigned direct upload instead)
+upload:
+  legacy-proxy:
+    enabled: ${UPLOAD_LEGACY_PROXY_ENABLED:true}
+
 # Dedicated signed-proof issuer key (disabled and fail-closed until explicitly configured)
 proof:
+  legacy-bundle-v1-1:
+    enabled: ${PROOF_LEGACY_BUNDLE_V1_1_ENABLED:true}
   signing:
     enabled: ${PROOF_SIGNING_ENABLED:false}
     algorithm: Ed25519

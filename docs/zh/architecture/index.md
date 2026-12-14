@@ -12,6 +12,7 @@ RecordPlatform 技术架构文档。
 - [安全机制](security) - 认证、授权、加密
 - [文件版本链](file-version-chain) - 版本链模型、API、上传集成
 - [代码演进指南](code-evolution) - 架构现状诊断、主流方案对标与分阶段演进蓝图
+- [兼容路径日落计划](legacy-sunset-plan) - 遗留上传、Proof v1.1 与密钥兼容路径弃用开关及下线节奏
 
 ## 架构原则
 

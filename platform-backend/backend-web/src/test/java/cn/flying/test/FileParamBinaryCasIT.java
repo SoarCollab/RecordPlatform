@@ -3,6 +3,7 @@ package cn.flying.test;
 import cn.flying.common.constant.FileUploadStatus;
 import cn.flying.common.tenant.TenantContext;
 import cn.flying.service.FileService;
+import cn.flying.service.file.FileFinalizationClaimSupport;
 import cn.flying.service.impl.FileServiceImpl;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.AfterEach;
@@ -10,7 +11,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.AopTestUtils;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Locale;
 
@@ -31,6 +31,9 @@ class FileParamBinaryCasIT extends BaseIntegrationTest {
 
     @Resource
     private FileService fileService;
+
+    @Resource
+    private FileFinalizationClaimSupport claimSupport;
 
     /**
      * 清理本类写入的真实数据库记录和租户上下文。
@@ -124,13 +127,12 @@ class FileParamBinaryCasIT extends BaseIntegrationTest {
         FileServiceImpl target = AopTestUtils.getUltimateTargetObject(fileService);
         Boolean updated = TenantContext.callWithTenant(
                 TENANT_ID,
-                () -> ReflectionTestUtils.invokeMethod(
-                        target,
-                        "casPreparedFileParam",
+                () -> claimSupport.casPreparedFileParam(
                         FILE_ID,
                         USER_ID,
                         oldFileParam,
-                        nextFileParam));
+                        nextFileParam,
+                        target.repositoryGateway()));
         assertThat(TenantContext.isSet()).isFalse();
         return Boolean.TRUE.equals(updated);
     }

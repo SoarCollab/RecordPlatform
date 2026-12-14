@@ -105,6 +105,18 @@ class DistributedStorageServiceImplTest {
     @BeforeEach
     void setUp() {
         uploadExecutor = Executors.newFixedThreadPool(4);
+        StorageBucketSupport bucketSupport = new StorageBucketSupport();
+        StorageReadRouter readRouter = new StorageReadRouter(clientManager, s3Monitor, faultDomainManager);
+        DirectUploadOrchestrator orchestrator = new DirectUploadOrchestrator(
+                clientManager, s3Monitor, storageProperties, faultDomainManager,
+                directUploadPromotionService, directUploadStagingTracker, bucketSupport);
+        StorageClusterAdminService clusterAdminService = new StorageClusterAdminService(
+                clientManager, s3Monitor, storageProperties, faultDomainManager,
+                rebalanceService, degradedWriteTracker);
+        ReflectionTestUtils.setField(storageService, "bucketSupport", bucketSupport);
+        ReflectionTestUtils.setField(storageService, "storageReadRouter", readRouter);
+        ReflectionTestUtils.setField(storageService, "directUploadOrchestrator", orchestrator);
+        ReflectionTestUtils.setField(storageService, "storageClusterAdminService", clusterAdminService);
         ReflectionTestUtils.setField(storageService, "uploadExecutor", uploadExecutor);
         lenient().when(storageProperties.getDirectUpload())
                 .thenReturn(new StorageProperties.DirectUploadConfig());
@@ -459,6 +471,21 @@ class DistributedStorageServiceImplTest {
                     Collections.singletonList("hash1"));
 
             assertThat(result.getCode()).isEqualTo(ResultEnum.PARAM_IS_INVALID.getCode());
+        }
+
+        @Test
+        @DisplayName("Should return error when requested chunk object is missing on all candidate nodes")
+        void shouldReturnErrorWhenObjectMissing() {
+            String missingHash = "hash-missing";
+            String chunkPath = TenantContextUtil.buildChunkPath(missingHash);
+            when(faultDomainManager.getCandidateNodes(missingHash)).thenReturn(Collections.emptyList());
+
+            Result<List<byte[]>> result = storageService.getFileListByHash(
+                    Collections.singletonList(chunkPath),
+                    Collections.singletonList(missingHash));
+
+            assertThat(result.getCode()).isEqualTo(ResultEnum.FILE_SERVICE_ERROR.getCode());
+            assertThat(result.getData()).isEmpty();
         }
     }
 

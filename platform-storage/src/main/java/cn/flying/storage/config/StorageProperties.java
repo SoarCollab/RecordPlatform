@@ -440,6 +440,23 @@ public class StorageProperties {
     }
 
     /**
+     * Storage topology mode:
+     * <ul>
+     *   <li>{@code FEDERATED}: application-managed cross-domain replication, quorum writes, and repair.</li>
+     *   <li>{@code DELEGATED}: single-cluster mode delegating replication/erasure coding to the backing S3 engine.</li>
+     * </ul>
+     */
+    public enum StorageMode {
+        FEDERATED,
+        DELEGATED
+    }
+
+    /**
+     * Storage topology mode (defaults to {@link StorageMode#FEDERATED}).
+     */
+    private StorageMode mode = StorageMode.FEDERATED;
+
+    /**
      * 配置的所有物理节点列表
      * 注意: 每个节点的name字段将直接用作该节点的S3桶名
      */
@@ -523,6 +540,15 @@ public class StorageProperties {
     }
 
     /**
+     * Returns whether storage replication and redundancy are delegated to the backing S3 cluster.
+     *
+     * @return true when {@code storage.mode == DELEGATED}
+     */
+    public boolean isDelegatedMode() {
+        return StorageMode.DELEGATED == mode;
+    }
+
+    /**
      * 判断是否为单域模式
      * <p>
      * 单域模式适用于开发环境，不进行跨域副本复制。
@@ -546,6 +572,9 @@ public class StorageProperties {
      * @return 有效副本数
      */
     public int getEffectiveReplicationFactor() {
+        if (isDelegatedMode()) {
+            return 1;
+        }
         int activeDomainCount = getActiveDomains().size();
         if (activeDomainCount == 0) {
             return 1;
@@ -567,6 +596,9 @@ public class StorageProperties {
      * @return 仲裁所需的最小成功数
      */
     public int getEffectiveQuorum() {
+        if (isDelegatedMode()) {
+            return 1;
+        }
         int effectiveFactor = getEffectiveReplicationFactor();
         if (replication == null) {
             // 无配置时，默认要求全部成功
@@ -581,6 +613,9 @@ public class StorageProperties {
      * @return true 如果备用域已配置
      */
     public boolean isStandbyEnabled() {
+        if (isDelegatedMode()) {
+            return false;
+        }
         return standbyDomain != null && !standbyDomain.isBlank();
     }
 
@@ -613,6 +648,10 @@ public class StorageProperties {
      */
     @PostConstruct
     public void validate() {
+        if (mode == null) {
+            log.warn("storage.mode is null; falling back to FEDERATED mode.");
+            mode = StorageMode.FEDERATED;
+        }
         validateDegradedWriteTracking();
         if (activeDomains == null || activeDomains.isEmpty()) {
             boolean hasNodes = nodes != null && !nodes.isEmpty();
@@ -629,8 +668,24 @@ public class StorageProperties {
 
         int effectiveReplicationFactor = getEffectiveReplicationFactor();
 
-        // 单域模式警告
-        if (isSingleDomainMode()) {
+        if (isDelegatedMode()) {
+            if (activeDomains.size() > 1) {
+                log.warn("Storage is in DELEGATED mode but multiple activeDomains={} are configured; only primary node routing is used.",
+                        activeDomains);
+            }
+            if (standbyDomain != null && !standbyDomain.isBlank()) {
+                log.warn("Storage is in DELEGATED mode; standbyDomain='{}' is ignored.", standbyDomain);
+            }
+            if (replication != null && replication.getFactor() != null && replication.getFactor() > 1) {
+                log.warn("Storage is in DELEGATED mode; replication.factor={} is ignored and overridden to 1.",
+                        replication.getFactor());
+            }
+            if (degradedWrite != null && degradedWrite.isEnabled()) {
+                log.warn("Storage is in DELEGATED mode; degraded-write configuration is ignored and replica repair is delegated to the backing S3 engine.");
+            }
+            log.info("Storage running in DELEGATED mode (activeDomains={}); cross-domain replication, standby promotion, and degraded-write sync are delegated to the backing S3 engine.",
+                    activeDomains);
+        } else if (isSingleDomainMode()) {
             log.warn("Storage running in SINGLE-DOMAIN mode (domain: {}). " +
                             "Data will NOT be replicated across domains. " +
                             "This is suitable for development only.",
@@ -642,13 +697,15 @@ public class StorageProperties {
         log.info("Storage configuration validated: activeDomains={}, replicationFactor={}, quorum={}, standbyDomain={}, degradedWrite={}, externalEndpoint={}, directUploadBufferBytes={}, directUploadMaxPartBytes={}",
                 activeDomains, effectiveReplicationFactor, effectiveQuorum,
                 isStandbyEnabled() ? standbyDomain : "disabled",
-                degradedWrite != null && degradedWrite.isEnabled()
+                isDelegatedMode()
+                        ? "delegated"
+                        : (degradedWrite != null && degradedWrite.isEnabled()
                         ? "enabled(min=" + degradedWrite.getMinReplicas()
                         + ",maxSyncFailures=" + degradedWrite.getEffectiveMaxSyncFailures()
                         + ",syncBatchSize=" + degradedWrite.getEffectiveSyncBatchSize()
                         + ",repairTimeoutSeconds=" + degradedWrite.getEffectiveRepairTimeoutSeconds()
                         + ",claimLeaseSeconds=" + degradedWrite.getEffectiveClaimLeaseSeconds() + ")"
-                        : "disabled",
+                        : "disabled"),
                 hasExternalEndpoint() ? getEffectiveExternalEndpoint() : "disabled",
                 getDirectUpload().getEffectiveStreamBufferBytes(),
                 getDirectUpload().getEffectiveMaxPartSizeBytes());
@@ -658,6 +715,9 @@ public class StorageProperties {
      * 降级写开启时必须同时持久化同步证据，避免成功响应后永久遗失副本缺口。
      */
     public void validateDegradedWriteTracking() {
+        if (isDelegatedMode()) {
+            return;
+        }
         DegradedWriteConfig config = getDegradedWrite();
         if (config != null
                 && config.isEnabled()

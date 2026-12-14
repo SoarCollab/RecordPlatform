@@ -159,6 +159,10 @@ public class ConsistencyRepairService {
      */
     @Scheduled(cron = "${storage.consistency.repair.cron:0 0 * * * ?}")
     public void scheduledRepair() {
+        if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            log.debug("Delegated storage mode enabled; skipping scheduled cross-domain repair");
+            return;
+        }
         if (!repairEnabled) {
             log.debug("副本一致性修复任务已禁用");
             return;
@@ -209,6 +213,9 @@ public class ConsistencyRepairService {
      */
     public RepairStatistics repairAllDomains() {
         RepairStatistics stats = new RepairStatistics();
+        if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            return stats;
+        }
 
         List<String> activeDomains = faultDomainManager.getActiveDomains();
 
@@ -918,6 +925,10 @@ public class ConsistencyRepairService {
             String sourceNode,
             String targetNode
     ) {
+        if (storageProperties != null && storageProperties.isDelegatedMode()) {
+            return CompletableFuture.completedFuture(result(
+                    ImmediateRepairStatus.PREREQUISITE_UNAVAILABLE));
+        }
         if (isDirectUploadStagingObject(objectName)) {
             log.debug("跳过 direct-upload staging 对象的立即修复: object={}", objectName);
             return CompletableFuture.completedFuture(result(

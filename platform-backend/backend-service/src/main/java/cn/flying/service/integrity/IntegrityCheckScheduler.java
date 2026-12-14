@@ -62,6 +62,7 @@ public class IntegrityCheckScheduler {
     /**
      * Scheduled integrity check with tiered strategy distribution.
      * Randomly selects check level based on configured probabilities.
+     * Distributed serialization is enforced inside {@link IntegrityCheckService#checkIntegrityWithLevel}.
      */
     @Scheduled(cron = "${integrity.check.schedule.cron:0 0 2 * * ?}")
     public void runScheduledCheck() {

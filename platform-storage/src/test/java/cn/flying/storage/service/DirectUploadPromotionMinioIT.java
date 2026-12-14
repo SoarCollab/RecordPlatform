@@ -725,6 +725,10 @@ class DirectUploadPromotionMinioIT {
      * 构建单节点 quorum 的真实提升服务。
      */
     private DirectUploadPromotionService service() {
+        CrossEndpointStreamer crossEndpointStreamer = new CrossEndpointStreamer(
+                storageProperties, operationIntentStore, meterRegistry);
+        SameEndpointCopier sameEndpointCopier = new SameEndpointCopier(
+                operationIntentStore, meterRegistry, crossEndpointStreamer);
         return new DirectUploadPromotionService(
                 clientManager,
                 s3Monitor,
@@ -736,7 +740,9 @@ class DirectUploadPromotionMinioIT {
                 receiptStore,
                 operationIntentStore,
                 executor,
-                meterRegistry
+                meterRegistry,
+                crossEndpointStreamer,
+                sameEndpointCopier
         );
     }
 
@@ -750,6 +756,13 @@ class DirectUploadPromotionMinioIT {
             DirectUploadStagingTracker realTracker,
             DirectUploadPromotionReceiptStore realReceiptStore
     ) {
+        DirectUploadOperationIntentStore intentStore = realLockManager == realSecondLockManager
+                ? realSecondIntentStore
+                : realFirstIntentStore;
+        CrossEndpointStreamer crossEndpointStreamer = new CrossEndpointStreamer(
+                storageProperties, intentStore, meterRegistry);
+        SameEndpointCopier sameEndpointCopier = new SameEndpointCopier(
+                intentStore, meterRegistry, crossEndpointStreamer);
         return new DirectUploadPromotionService(
                 clientManager,
                 s3Monitor,
@@ -759,11 +772,11 @@ class DirectUploadPromotionMinioIT {
                 realLockManager,
                 realTracker,
                 realReceiptStore,
-                realLockManager == realSecondLockManager
-                        ? realSecondIntentStore
-                        : realFirstIntentStore,
+                intentStore,
                 executor,
-                meterRegistry
+                meterRegistry,
+                crossEndpointStreamer,
+                sameEndpointCopier
         );
     }
 

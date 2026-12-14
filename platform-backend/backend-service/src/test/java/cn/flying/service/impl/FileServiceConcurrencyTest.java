@@ -4,6 +4,22 @@ import cn.flying.common.tenant.TenantContext;
 import cn.flying.common.util.IdUtils;
 import cn.flying.dao.dto.File;
 import cn.flying.dao.mapper.FileMapper;
+import cn.flying.dao.mapper.FileShareMapper;
+import cn.flying.dao.mapper.FileSourceMapper;
+import cn.flying.dao.mapper.ProofBundleIssuanceMapper;
+import cn.flying.service.QuotaService;
+import cn.flying.service.ShareAuditService;
+import cn.flying.service.file.FileCommandService;
+import cn.flying.service.file.FileFinalizationClaimSupport;
+import cn.flying.service.file.FileVersionChainService;
+import cn.flying.service.file.ShareCommandService;
+import cn.flying.service.file.ShareDownloadMetadataService;
+import cn.flying.service.file.ShareValidationSupport;
+import cn.flying.service.key.FileKeyEnvelopeService;
+import cn.flying.service.key.FileKeyGrantService;
+import cn.flying.service.manifest.ChunkManifestService;
+import cn.flying.service.manifest.backfill.ManifestGovernanceStatusService;
+import cn.flying.service.remote.FileRemoteClient;
 import cn.flying.service.saga.FileSagaOrchestrator;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -13,7 +29,10 @@ import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.redisson.api.RedissonClient;
+import org.springframework.cache.CacheManager;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -36,8 +55,6 @@ class FileServiceConcurrencyTest {
     @Mock
     private FileSagaOrchestrator fileSagaOrchestrator;
 
-    @Spy
-    @InjectMocks
     private FileServiceImpl fileService;
 
     private static final Long TENANT_ID = 1L;
@@ -49,7 +66,28 @@ class FileServiceConcurrencyTest {
 
     @BeforeEach
     void setUp() {
-        ReflectionTestUtils.setField(fileService, "baseMapper", fileMapper);
+        FileVersionChainService versionChainService = new FileVersionChainService(
+                mock(RedissonClient.class), mock(QuotaService.class),
+                mock(TransactionTemplate.class), mock(ProofBundleIssuanceMapper.class));
+        FileFinalizationClaimSupport claimSupport = new FileFinalizationClaimSupport(
+                mock(TransactionTemplate.class), mock(FileKeyEnvelopeService.class), versionChainService);
+        FileCommandService commandService = new FileCommandService(
+                mock(FileRemoteClient.class), fileSagaOrchestrator,
+                mock(CacheManager.class), claimSupport, versionChainService);
+        FileShareMapper fileShareMapper = mock(FileShareMapper.class);
+        ShareValidationSupport shareValidation = new ShareValidationSupport(fileShareMapper);
+        ShareCommandService shareCommandService = new ShareCommandService(
+                mock(FileRemoteClient.class), fileShareMapper, mock(FileSourceMapper.class),
+                mock(ShareAuditService.class), mock(FileKeyEnvelopeService.class), shareValidation);
+        ShareDownloadMetadataService shareDownloadMetadataService = new ShareDownloadMetadataService(
+                mock(FileRemoteClient.class), fileShareMapper, mock(FileKeyEnvelopeService.class),
+                mock(FileKeyGrantService.class), mock(ChunkManifestService.class),
+                mock(ManifestGovernanceStatusService.class), shareValidation);
+        FileServiceImpl delegate = new FileServiceImpl(
+                versionChainService, claimSupport, commandService,
+                shareCommandService, shareDownloadMetadataService);
+        ReflectionTestUtils.setField(delegate, "baseMapper", fileMapper);
+        fileService = spy(delegate);
 
         tenantContextMock = mockStatic(TenantContext.class);
         tenantContextMock.when(TenantContext::requireTenantId).thenReturn(TENANT_ID);

@@ -11,6 +11,7 @@ Technical architecture documentation for RecordPlatform.
 - [Blockchain Integration](blockchain-integration) - Smart contracts, multi-chain adapters
 - [Security](security) - Authentication, authorization, encryption
 - [File Version Chain](file-version-chain) - Version chain model, API, upload integration
+- [Legacy Sunset Plan](legacy-sunset-plan) - Deprecation toggles, telemetry, and retirement schedule for compatibility paths
 
 ## Architecture Principles
 

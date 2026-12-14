@@ -1077,6 +1077,54 @@ describe("download store", () => {
     expect(batch.failures[0].reason).toBe("下载已暂停");
   });
 
+  it("批量下载中用户取消任务时应立即结束该项且不重试", async () => {
+    const deferred = createDeferred<{
+      currentBufferedBytes: number;
+      peakBufferedBytes: number;
+      framesAuthenticated: number;
+      partsCompleted: number;
+      bytesWritten: number;
+    }>();
+    mocks.boundedDownloader.executeBoundedDownload.mockImplementationOnce(
+      async () => deferred.promise,
+    );
+
+    const download = await loadDownloadStore();
+    const batchPromise = download.startBatchDownload(
+      [
+        {
+          fileHash: "hash-cancelled",
+          fileName: "cancelled.bin",
+          fileSize: 1024,
+        },
+      ],
+      { concurrency: 1, retryTimes: 2 },
+    );
+
+    await waitForStatus(() => download.tasks[0]?.status, "downloading");
+
+    download.cancelDownload(download.tasks[0].id);
+    deferred.resolve({
+      currentBufferedBytes: 0,
+      peakBufferedBytes: 1,
+      framesAuthenticated: 0,
+      partsCompleted: 1,
+      bytesWritten: 1024,
+    });
+
+    const batch = await batchPromise;
+    expect(batch.status).toBe("completed");
+    expect(batch.failedCount).toBe(1);
+    expect(batch.failures[0]).toEqual(
+      expect.objectContaining({
+        fileName: "cancelled.bin",
+        attempts: 1,
+        reason: "下载已取消",
+      }),
+    );
+    expect(mocks.fileApi.getDownloadMetadata).toHaveBeenCalledTimes(1);
+  });
+
   it("批量下载失败项应自动重试 2 次并支持 retryBatchFailed", async () => {
     let failCalls = 0;
     mocks.fileApi.getDownloadMetadata.mockImplementation(
@@ -1725,6 +1773,46 @@ describe("download store extra branches", () => {
     expect(Array.isArray(download.completedTasks)).toBe(true);
     expect(Array.isArray(download.failedTasks)).toBe(true);
     expect(typeof download.isDownloading).toBe("boolean");
+  });
+
+  it("streaming 在 key grant 消费失败时应中止已打开的可写文件流", async () => {
+    const writable = {
+      write: vi.fn(async () => {}),
+      seek: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+      abort: vi.fn(async () => {}),
+    };
+    const fileHandle = {
+      createWritable: vi.fn(async () => writable),
+    };
+    Object.defineProperty(window, "showSaveFilePicker", {
+      value: vi.fn().mockResolvedValue(fileHandle),
+      configurable: true,
+    });
+    mocks.fileApi.consumeDownloadKeyGrant.mockRejectedValueOnce(
+      new Error("key grant expired"),
+    );
+
+    const download = await loadDownloadStore();
+    const id = await download.startDownload(
+      "hash-grant-fail",
+      "grant-fail.bin",
+      { type: "owned" },
+      1024,
+      "streaming",
+    );
+
+    await waitForStatus(
+      () => download.tasks.find((task) => task.id === id)?.status,
+      "failed",
+    );
+
+    expect(fileHandle.createWritable).toHaveBeenCalledTimes(1);
+    expect(writable.abort).toHaveBeenCalledTimes(1);
+    expect(writable.close).not.toHaveBeenCalled();
+    expect(download.tasks.find((task) => task.id === id)?.error).toBe(
+      "key grant expired",
+    );
   });
 });
 

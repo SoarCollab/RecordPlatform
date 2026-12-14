@@ -3,6 +3,15 @@ name: OpenCodeReview
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    # OpenCodeReview is advisory (not a required status check on main), so paths-ignore safely skips doc-only PRs.
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.trellis/**'
+      - '.agents/**'
+      - '.codex/**'
+      - '.claude/**'
+      - 'LICENSE'
 
 permissions:
   contents: read
@@ -16,6 +25,8 @@ jobs:
   code-review:
     name: OpenCodeReview
     runs-on: ubuntu-latest
+    # Sized above review_task_timeout (10m) across multi-wave concurrency so large PRs post their sticky summary instead of getting cancelled
+    timeout-minutes: 45
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'flyingcoding' &&
@@ -36,9 +47,9 @@ jobs:
 
       - name: Run OpenCodeReview
         if: steps.check_token.outputs.has_token == 'true'
-        uses: alibaba/open-code-review@90457245bcd4a0af3ad32856c8a4f03051c43e5f # v1.14.9
+        uses: alibaba/open-code-review@d924178d2637413fbf924d138922a59a778c2c5a # v1.14.12
         with:
-          ocr_version: '1.14.9'
+          ocr_version: '1.14.12'
           llm_url: 'https://ollama.com/v1/chat/completions'
           llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
           llm_model: 'deepseek-v4.1-flash'
@@ -46,7 +57,18 @@ jobs:
           llm_use_anthropic: 'false'
           llm_extra_body: '{}'
           language: 'Chinese'
-          review_concurrency: '4'
+          # Single LLM HTTP request timeout in seconds (3 minutes)
+          llm_timeout: '180'
+          # Per-file/group concurrent task budget in integer minutes (10 minutes)
+          review_task_timeout: '10'
+          # Single main-loop review round per group (cuts agentic rounds & token usage ~50% vs default 'medium')
+          effort: 'low'
+          # Aggregate token cap (covers multi-group PRs while preventing runaway Ollama 429 quota exhaustion; budget-only cap posts partial coverage in the sticky summary and exits 0)
+          max_tokens_budget: '2000000'
+          # Moderate concurrency to balance multi-wave runtime and ollama.com rate limits
+          review_concurrency: '3'
           sticky_summary: 'true'
           incremental: 'true'
+          checkpoint_range: 'true'
           route_severity_below: 'low'
+          route_categories: 'style,documentation'

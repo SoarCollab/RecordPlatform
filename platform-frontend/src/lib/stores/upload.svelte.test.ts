@@ -901,4 +901,73 @@ describe("upload store extra branches", () => {
       });
     }
   });
+
+  it("calculateOptimalChunkSize 应在 NaN 时回退最大规则分片，且 buildDirectUploadParts 应保持并发哈希索引顺序", async () => {
+    const { buildDirectUploadParts, calculateOptimalChunkSize } =
+      await import("./upload/uploadHelpers");
+
+    expect(calculateOptimalChunkSize(Number.NaN)).toBe(50 * 1024 * 1024);
+
+    const file = new File([new Uint8Array(10)], "multi-chunk.bin", {
+      type: "application/octet-stream",
+    });
+    const parts = await buildDirectUploadParts(file, 2, 5);
+
+    expect(parts).toHaveLength(5);
+    expect(parts.map((part) => part.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(parts.every((part) => part.size === 2)).toBe(true);
+    expect(parts.every((part) => part.plainHash.startsWith("sha256:"))).toBe(
+      true,
+    );
+  });
+
+  it("runConcurrentChunkWorkers 在分片飞行期间会话状态或 clientId 变更时不覆盖新状态", async () => {
+    const { uploadDirectParts } = await import("./upload/uploadChunkWorkers");
+    const deferred = createDeferred<{ etag: string }>();
+    mocks.uploadDirectPart.mockReturnValueOnce(deferred.promise);
+
+    let task = {
+      id: "task-stale",
+      file: createFile(4),
+      status: "uploading",
+      progress: 0,
+      serverProgress: 0,
+      uploadedChunks: [],
+      processedChunks: [],
+      totalChunks: 1,
+      chunkSize: 4,
+      clientId: "cid-old",
+      directUpload: true,
+      directParts: [
+        {
+          index: 0,
+          size: 4,
+          uploadUrl: "https://storage.example/upload/0",
+          expiresAtEpochSeconds: Math.floor(Date.now() / 1000) + 3600,
+          storagePath: "s3://node/0",
+          plainHash: `sha256:${"a".repeat(64)}`,
+          cipherHash: `sha256:${"a".repeat(64)}`,
+        },
+      ],
+      directCompletedParts: [],
+      speed: 0,
+      createdAt: Date.now(),
+    } as unknown as import("./upload/uploadTypes").UploadTask;
+
+    const updateTask = vi.fn((_id: string, updates: Partial<typeof task>) => {
+      task = { ...task, ...updates };
+    });
+    const ctx = {
+      getTask: () => task,
+      updateTask,
+      uploadedChunkSets: new Map<string, Set<number>>(),
+    } as unknown as import("./upload/uploadTypes").UploadStoreContext;
+
+    const workerPromise = uploadDirectParts(task, ctx);
+    task = { ...task, status: "cancelled", clientId: "cid-new" };
+    deferred.resolve({ etag: "etag-0" });
+    await workerPromise;
+
+    expect(updateTask).not.toHaveBeenCalled();
+  });
 });

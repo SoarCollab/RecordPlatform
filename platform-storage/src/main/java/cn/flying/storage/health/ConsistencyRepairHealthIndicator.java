@@ -15,7 +15,9 @@ import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,6 +45,10 @@ public class ConsistencyRepairHealthIndicator implements HealthIndicator {
     @Override
     public Health health() {
         try {
+            if (storageProperties != null && storageProperties.isDelegatedMode()) {
+                return checkDelegatedModeHealth();
+            }
+
             // 动态获取所有活跃域
             List<String> activeDomains = faultDomainManager.getActiveDomains();
 
@@ -181,6 +187,53 @@ public class ConsistencyRepairHealthIndicator implements HealthIndicator {
             }
         }
         return total;
+    }
+
+    /**
+     * Checks live node reachability for delegated storage mode while skipping cross-domain object parity checks.
+     */
+    private Health checkDelegatedModeHealth() {
+        List<String> activeDomains = faultDomainManager.getActiveDomains();
+        Set<String> activeNodes = new LinkedHashSet<>();
+        if (!CollectionUtils.isEmpty(activeDomains)) {
+            for (String domain : activeDomains) {
+                Set<String> domainNodes = faultDomainManager.getNodesInDomain(domain);
+                if (!CollectionUtils.isEmpty(domainNodes)) {
+                    activeNodes.addAll(domainNodes);
+                }
+            }
+        }
+        if (activeNodes.isEmpty()) {
+            return Health.unknown()
+                    .withDetail("mode", "delegated")
+                    .withDetail("reason", "Delegated storage mode enabled, but no active-domain nodes are configured")
+                    .build();
+        }
+        List<String> onlineNodes = new ArrayList<>();
+        List<String> offlineNodes = new ArrayList<>();
+        for (String node : activeNodes) {
+            if (s3Monitor.isNodeOnline(node)) {
+                onlineNodes.add(node);
+            } else {
+                offlineNodes.add(node);
+            }
+        }
+        Health.Builder builder;
+        if (onlineNodes.isEmpty()) {
+            builder = Health.down()
+                    .withDetail("reason", "Delegated storage mode enabled, but all active-domain nodes are offline");
+        } else if (!offlineNodes.isEmpty()) {
+            builder = Health.status("DEGRADED")
+                    .withDetail("reason", "Delegated storage mode enabled; partial active-domain nodes are offline");
+        } else {
+            builder = Health.up()
+                    .withDetail("reason", "Delegated storage mode enabled; redundancy handled by backing S3 cluster");
+        }
+        return builder
+                .withDetail("mode", "delegated")
+                .withDetail("onlineNodes", onlineNodes)
+                .withDetail("offlineNodes", offlineNodes)
+                .build();
     }
 
     /**

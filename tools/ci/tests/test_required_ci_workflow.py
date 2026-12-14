@@ -139,6 +139,37 @@ class RequiredCiWorkflowTest(unittest.TestCase):
         self.assertIn("attestations: write", release)
         self.assertIn("id-token: write", release)
 
+    def test_archunit_surefire_reports_are_non_skippable_ci_gates(self) -> None:
+        """Ensure backend and storage ArchUnit suites cannot be silently skipped."""
+
+        backend = job_block(self.test_workflow, "backend-test")
+
+        self.assertIn("Require Backend ArchUnit Guard Execution", backend)
+        self.assertIn("TEST-cn.flying.architecture.BackendArchitectureTest.xml", backend)
+        for rule_name in (
+            "controllersMustNotDependDirectlyOnDaoMappers",
+            "securityAndStorageServiceSubdomainsShouldBeFreeOfCycles",
+            "springModulithShouldDetectTopLevelModulesWithoutError",
+            "scheduledMethodsMustDeclareDistributedLockOrBeExplicitlyApproved",
+            "dubboReferencesMustStayInsideRemotePackage",
+            "refactoredPackagesMustNotUseAutowiredOrSynchronized",
+        ):
+            self.assertIn(f'"{rule_name}"', backend)
+        self.assertIn("Require Storage ArchUnit Guard Execution", backend)
+        self.assertIn(
+            "TEST-cn.flying.storage.architecture.StorageArchitectureTest.xml",
+            backend,
+        )
+        for rule_name in (
+            "storageSubpackagesShouldBeFreeOfCycles",
+            "scheduledMethodsMustBeClusterLockedOrApprovedProbe",
+            "refactoredCollaboratorsMustNotUseAutowiredOrSynchronized",
+        ):
+            self.assertIn(f'"{rule_name}"', backend)
+        self.assertIn("if tests < len(expected_rules):", backend)
+        self.assertIn("aether.connector.http.retryHandler.count=6", self.test_workflow)
+        self.assertIn("aether.connector.http.retryHandler.count=6", self.docs_workflow)
+
 
 class MonitoringImageTest(unittest.TestCase):
     """Prevent Jaeger v2 image and documentation image drift."""
