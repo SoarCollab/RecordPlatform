@@ -446,6 +446,14 @@ class ControllerCoverageBoostTest {
         Object result = aspect.handleTenantScope(pjp, annotation);
         assertEquals("true:77:true", result);
         assertEquals(1L, TenantContext.getTenantId());
+
+        // Default tenantId=0 with null outer TenantContext must not trigger primitive-long unboxing NPE
+        TenantContext.clear();
+        when(annotation.tenantId()).thenReturn(0L);
+        when(annotation.ignoreIsolation()).thenReturn(true);
+        Object nullTenantResult = aspect.handleTenantScope(pjp, annotation);
+        assertEquals("true:null:true", nullTenantResult);
+        assertEquals(null, TenantContext.getTenantId());
     }
 
     /**

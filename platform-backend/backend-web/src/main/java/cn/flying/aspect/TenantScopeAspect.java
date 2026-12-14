@@ -43,7 +43,7 @@ public class TenantScopeAspect {
         Long originalTenantId = TenantContext.getTenantId();
         boolean originalIgnoreIsolation = TenantContext.isIgnoreIsolation();
 
-        Long targetTenantId = tenantScope.tenantId() > 0 ? tenantScope.tenantId() : originalTenantId;
+        Long targetTenantId = tenantScope.tenantId() > 0 ? Long.valueOf(tenantScope.tenantId()) : originalTenantId;
         boolean targetIgnoreIsolation = tenantScope.ignoreIsolation() || originalIgnoreIsolation;
         String methodName = pjp.getSignature().toShortString();
 

@@ -29,10 +29,12 @@ cleanup_partial() {
 trap cleanup_partial ERR INT TERM
 
 echo "Training Project Leyden AOT cache: $APP_JAR -> $OUTPUT_AOT"
-java -Dspring.context.exit=onRefresh \
-  -XX:AOTCacheOutput="$OUTPUT_AOT" \
-  "$@" \
-  -jar "$APP_JAR"
+TRAIN_CMD=(java -Dspring.context.exit=onRefresh -XX:AOTCacheOutput="$OUTPUT_AOT" "$@" -jar "$APP_JAR")
+if command -v timeout >/dev/null 2>&1; then
+  timeout "${AOT_TRAINING_TIMEOUT:-180}" "${TRAIN_CMD[@]}"
+else
+  "${TRAIN_CMD[@]}"
+fi
 
 if [ ! -s "$OUTPUT_AOT" ]; then
   echo "AOT cache file was not produced: $OUTPUT_AOT" >&2

@@ -27,7 +27,8 @@ RUN timeout 180 java -Djava.io.tmpdir=/tmp/record-platform-verifier \
     -XX:AOTCacheOutput=/app/app.aot \
     -jar /app/app.jar \
     && chown 10001:10001 /app/app.aot \
-    || { echo "AOT cache training skipped; starting without -XX:AOTCache"; rm -f /app/app.aot; }
+    || { echo "AOT cache training skipped; starting without -XX:AOTCache"; rm -f /app/app.aot; }; \
+    rm -rf /tmp/record-platform-verifier/*
 
 USER 10001:10001
 EXPOSE 8093
@@ -40,4 +41,4 @@ ENTRYPOINT ["sh", "-c", "if [ \"${AOT_CACHE_ENABLED:-true}\" = \"true\" ] && [ -
   else \
     AOT_OPT=''; \
   fi; \
-  exec java -Djava.io.tmpdir=/tmp/record-platform-verifier -XX:+UseG1GC ${AOT_OPT} -jar app.jar"]
+  exec java -Djava.io.tmpdir=/tmp/record-platform-verifier -XX:+UseG1GC ${AOT_OPT} -jar app.jar \"$@\"", "sh"]
