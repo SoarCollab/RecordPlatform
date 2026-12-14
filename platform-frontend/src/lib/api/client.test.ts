@@ -27,6 +27,7 @@ import {
 describe("API Client", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearToken();
     localStorage.clear();
     sessionStorage.clear();
 
@@ -40,34 +41,37 @@ describe("API Client", () => {
 
   describe("Token Management", () => {
     describe("setToken", () => {
-      it("should store token in localStorage when rememberMe is true", () => {
+      it("should keep token in memory only and not expose it in localStorage when rememberMe is true", () => {
         const futureDate = new Date(Date.now() + 3600000).toISOString();
-        setToken("test-token", futureDate, true);
+        setToken("test-token", futureDate, true, "tenant");
 
-        expect(localStorage.getItem(TOKEN_KEY)).toBe("test-token");
-        expect(localStorage.getItem(TOKEN_EXPIRE_KEY)).toBe(futureDate);
+        expect(getToken()).toBe("test-token");
+        expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+        expect(localStorage.getItem(TOKEN_EXPIRE_KEY)).toBeNull();
         expect(localStorage.getItem(REMEMBER_ME_KEY)).toBe("true");
         expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
       });
 
-      it("should store token in sessionStorage when rememberMe is false", () => {
+      it("should keep token in memory only when rememberMe is false", () => {
         const futureDate = new Date(Date.now() + 3600000).toISOString();
-        setToken("test-token", futureDate, false);
+        setToken("test-token", futureDate, false, "tenant");
 
-        expect(sessionStorage.getItem(TOKEN_KEY)).toBe("test-token");
-        expect(sessionStorage.getItem(TOKEN_EXPIRE_KEY)).toBe(futureDate);
+        expect(getToken()).toBe("test-token");
+        expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+        expect(sessionStorage.getItem(TOKEN_EXPIRE_KEY)).toBeNull();
         expect(localStorage.getItem(REMEMBER_ME_KEY)).toBe("false");
         expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
       });
 
-      it("should clear token from both storages before setting new one", () => {
+      it("should purge legacy tokens from both storages before setting memory token", () => {
         localStorage.setItem(TOKEN_KEY, "old-token");
         sessionStorage.setItem(TOKEN_KEY, "old-token");
 
         const futureDate = new Date(Date.now() + 3600000).toISOString();
         setToken("new-token", futureDate, true);
 
-        expect(localStorage.getItem(TOKEN_KEY)).toBe("new-token");
+        expect(getToken()).toBe("new-token");
+        expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
         expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
       });
     });

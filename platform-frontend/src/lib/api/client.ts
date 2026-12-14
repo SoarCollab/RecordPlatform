@@ -3,8 +3,12 @@ import { browser } from "$app/env";
 import { PUBLIC_API_BASE_URL, PUBLIC_TENANT_ID } from "$app/env/public";
 import type { AuthScope } from "$api/types/auth";
 import {
+  clearMemoryCredential,
+  getMemoryCredential,
   getStoredScopeHint,
   getStoredToken,
+  hasRawMemoryCredential,
+  setMemoryCredential,
   TOKEN_KEY,
   TOKEN_EXPIRE_KEY,
   REMEMBER_ME_KEY,
@@ -42,9 +46,18 @@ export interface CredentialSnapshot {
 let credentialGeneration = 0;
 const credentialListeners = new Set<(snapshot: CredentialSnapshot) => void>();
 
-/** Read the active token and invalidate an expired or malformed expiry. */
+/** Read the active token (memory-first, legacy storage fallback) and invalidate expired credentials. */
 export function getToken(): string | null {
   if (!browser) return null;
+
+  const activeMemory = getMemoryCredential();
+  if (activeMemory) {
+    return activeMemory.token;
+  }
+  if (hasRawMemoryCredential()) {
+    clearToken();
+    return null;
+  }
 
   let token = localStorage.getItem(TOKEN_KEY);
   let expire = localStorage.getItem(TOKEN_EXPIRE_KEY);
@@ -129,11 +142,23 @@ function handleCredentialStorageChange(event: StorageEvent): void {
         event.key,
       ))
   ) {
+    clearMemoryCredential();
+    if (
+      event.key === TOKEN_KEY &&
+      !localStorage.getItem(TOKEN_KEY) &&
+      !sessionStorage.getItem(TOKEN_KEY)
+    ) {
+      localStorage.removeItem(SCOPE_KEY);
+      sessionStorage.removeItem(SCOPE_KEY);
+    }
     beginCredentialChange();
   }
 }
 
-/** Replace the token and its routing hint in the selected persistence scope. */
+/**
+ * Store the short-lived access token in memory only and persist only non-sensitive session hints
+ * (scope & rememberMe) so XSS cannot exfiltrate JWTs from localStorage or sessionStorage.
+ */
 export function setToken(
   token: string,
   expire: string,
@@ -149,20 +174,23 @@ export function setToken(
   sessionStorage.removeItem(TOKEN_EXPIRE_KEY);
   sessionStorage.removeItem(SCOPE_KEY);
 
+  const resolvedScope: AuthScope | null =
+    scope === "tenant" || scope === "platform" ? scope : null;
+  setMemoryCredential(token, expire, resolvedScope);
+
   const storage = rememberMe ? localStorage : sessionStorage;
-  storage.setItem(TOKEN_KEY, token);
-  storage.setItem(TOKEN_EXPIRE_KEY, expire);
-  if (scope === "tenant" || scope === "platform") {
-    storage.setItem(SCOPE_KEY, scope);
+  if (resolvedScope) {
+    storage.setItem(SCOPE_KEY, resolvedScope);
   }
 
   localStorage.setItem(REMEMBER_ME_KEY, String(rememberMe));
   beginCredentialChange();
 }
 
-/** Remove all credential persistence and invalidate every pending operation. */
+/** Remove in-memory and legacy persisted credentials and invalidate every pending operation. */
 export function clearToken(): void {
   if (!browser) return;
+  clearMemoryCredential();
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(TOKEN_EXPIRE_KEY);
   localStorage.removeItem(REMEMBER_ME_KEY);
@@ -418,6 +446,7 @@ export function createApiClient(clientConfig: ApiClientConfig = {}) {
             method,
             headers,
             body: requestBody,
+            credentials: "include",
             signal: controller.signal,
           });
         } finally {
@@ -528,6 +557,9 @@ export function createApiClient(clientConfig: ApiClientConfig = {}) {
             : body
               ? JSON.stringify(body)
               : undefined,
+        ...(isAbsoluteUrl
+          ? {}
+          : { credentials: "include" as RequestCredentials }),
         signal: controller.signal,
       });
 

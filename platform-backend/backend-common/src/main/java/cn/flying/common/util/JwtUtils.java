@@ -22,6 +22,8 @@ import org.springframework.stereotype.Component;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.Map;
@@ -173,6 +175,56 @@ public class JwtUtils {
         Calendar calendar = Calendar.getInstance();
         calendar.add(Calendar.HOUR, EXPIRE);
         return calendar.getTime();
+    }
+
+    /**
+     * Computes an explicit token expiration timestamp from a custom TTL duration.
+     *
+     * @param ttl positive token lifetime
+     * @return expiration date
+     */
+    public Date expireTime(Duration ttl) {
+        if (ttl == null || ttl.isZero() || ttl.isNegative()) {
+            return expireTime();
+        }
+        return Date.from(Instant.now().plus(ttl));
+    }
+
+    /**
+     * Creates a short-lived access JWT from verified identity fields with an explicit expiration timestamp.
+     *
+     * @param userId account identifier
+     * @param tenantId identity tenant identifier
+     * @param username canonical username
+     * @param role canonical role name (without ROLE_ prefix)
+     * @param authVersion current account-wide session version
+     * @param expireAt explicit access token expiration timestamp
+     * @return signed JWT, or null when issuance is rate limited
+     */
+    public String createAccessJwt(Long userId,
+                                  Long tenantId,
+                                  String username,
+                                  String role,
+                                  Long authVersion,
+                                  Date expireAt) {
+        String scope = requireScope(role, tenantId, authVersion);
+        if (!this.frequencyCheck(userId)) {
+            return null;
+        }
+        Date effectiveExpire = expireAt != null ? expireAt : this.expireTime();
+        return JWT.create()
+                .withJWTId(UUID.randomUUID().toString())
+                .withIssuer(ISSUER)
+                .withAudience(AUDIENCE)
+                .withClaim("id", userId)
+                .withClaim("tenantId", tenantId)
+                .withClaim("name", username)
+                .withClaim("scope", scope)
+                .withClaim("authVersion", authVersion)
+                .withClaim("authorities", java.util.List.of("ROLE_" + role))
+                .withExpiresAt(effectiveExpire)
+                .withIssuedAt(new Date())
+                .sign(algorithm);
     }
 
     /**

@@ -2,7 +2,7 @@
 # Usage: docker build -f platform-storage/Dockerfile -t recordplatform-storage .
 
 # ── Stage 1: Build ──────────────────────────────────────────────────────────
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-25 AS build
 
 WORKDIR /workspace
 
@@ -19,7 +19,7 @@ COPY platform-storage/ platform-storage/
 RUN mvn -f platform-storage/pom.xml clean package -DskipTests -q
 
 # ── Stage 2: Runtime ────────────────────────────────────────────────────────
-FROM eclipse-temurin:21-jre-noble AS runtime
+FROM eclipse-temurin:25-jre-noble AS runtime
 
 RUN groupadd -g 10001 -r app && useradd -u 10001 -r -g app -d /app -s /sbin/nologin app
 WORKDIR /app
@@ -51,10 +51,18 @@ ENV OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
 ENV OTEL_TRACES_SAMPLER=parentbased_traceidratio
 ENV OTEL_TRACES_SAMPLER_ARG=0.1
 ENV OTEL_JAVAAGENT_ENABLED=true
+# Project Leyden AOT Cache (JEP 483/514): loaded automatically when pre-trained cache exists
+ENV AOT_CACHE_ENABLED=true
+ENV AOT_CACHE_PATH=/app/app.aot
 
 ENTRYPOINT ["sh", "-c", "if [ \"${OTEL_JAVAAGENT_ENABLED:-true}\" = \"true\" ]; then \
     OTEL_AGENT_OPT='-javaagent:/opt/otel/opentelemetry-javaagent.jar'; \
   else \
     OTEL_AGENT_OPT=''; \
   fi; \
-  exec java -Xms512m -Xmx1024m -XX:+UseG1GC ${OTEL_AGENT_OPT} -jar app.jar"]
+  if [ \"${AOT_CACHE_ENABLED:-true}\" = \"true\" ] && [ -f \"${AOT_CACHE_PATH:-/app/app.aot}\" ]; then \
+    AOT_OPT=\"-XX:AOTCache=${AOT_CACHE_PATH:-/app/app.aot}\"; \
+  else \
+    AOT_OPT=''; \
+  fi; \
+  exec java -Xms512m -Xmx1024m -XX:+UseG1GC ${AOT_OPT} ${OTEL_AGENT_OPT} -jar app.jar"]

@@ -6,7 +6,7 @@ import type {
   DirectUploadPartRequest,
   DirectUploadPartUrlVO,
 } from "$api/types";
-import { bytesToHex } from "$utils/downloadIntegrity";
+import { getCryptoWorkerPool } from "$utils/cryptoWorkerPool";
 import {
   CHUNK_CONFIG,
   DEFAULT_CHUNK_SIZE,
@@ -43,7 +43,8 @@ export function calculateChunks(
 }
 
 /**
- * Computes prefixed SHA-256 digest for a file chunk before direct upload session registration.
+ * Computes prefixed SHA-256 digest for a file chunk before direct upload session registration,
+ * offloading hashing to the dedicated CryptoWorkerPool when Web Workers are available.
  */
 export async function calculateChunkHash(chunk: Blob): Promise<string> {
   if (!globalThis.crypto?.subtle) {
@@ -51,11 +52,8 @@ export async function calculateChunkHash(chunk: Blob): Promise<string> {
   }
 
   const buffer = await chunk.arrayBuffer();
-  const digest = await globalThis.crypto.subtle.digest(
-    DIRECT_UPLOAD_CHECKSUM_ALGORITHM,
-    new Uint8Array(buffer),
-  );
-  return `${DIRECT_UPLOAD_HASH_PREFIX}${bytesToHex(new Uint8Array(digest))}`;
+  const hex = await getCryptoWorkerPool().sha256Hex(buffer);
+  return `${DIRECT_UPLOAD_HASH_PREFIX}${hex}`;
 }
 
 /**

@@ -2,9 +2,11 @@ package cn.flying.controller;
 
 import cn.flying.common.annotation.OperationLog;
 import cn.flying.common.constant.Result;
+import cn.flying.common.constant.ResultEnum;
 import cn.flying.common.util.Const;
 import cn.flying.common.util.ControllerUtils;
 import cn.flying.common.util.JwtUtils;
+import cn.flying.dao.vo.auth.AuthCapabilitiesVO;
 import cn.flying.dao.vo.auth.ConfirmResetVO;
 import cn.flying.dao.vo.auth.EmailRegisterVO;
 import cn.flying.dao.vo.auth.EmailResetVO;
@@ -12,23 +14,30 @@ import cn.flying.dao.vo.auth.RefreshTokenVO;
 import cn.flying.dao.vo.auth.SseTokenVO;
 import cn.flying.service.AccountService;
 import cn.flying.service.auth.AuthorizationStateService;
+import cn.flying.service.auth.RefreshTokenSessionService;
+import cn.flying.service.auth.extension.AuthExtensionRegistry;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Pattern;
+import org.springframework.http.HttpHeaders;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Date;
 
 /**
  * 用于验证相关Controller包含用户的注册、重置密码等操作
@@ -46,6 +55,21 @@ public class AuthorizeController {
     private final ControllerUtils utils;
     private final JwtUtils jwtUtils;
     private final AuthorizationStateService authorizationStateService;
+    private final RefreshTokenSessionService refreshTokenSessionService;
+    private final AuthExtensionRegistry authExtensionRegistry;
+
+    /**
+     * 查询当前租户可用的会话策略与扩展认证能力（Passkey / OIDC）。
+     *
+     * @param request 当前请求
+     * @return 认证能力描述
+     */
+    @GetMapping("/capabilities")
+    @Operation(summary = "获取认证与扩展能力")
+    public Result<AuthCapabilitiesVO> getAuthCapabilities(HttpServletRequest request) {
+        Long tenantId = (Long) request.getAttribute(Const.ATTR_TENANT_ID);
+        return Result.success(authExtensionRegistry.describeCapabilities(tenantId));
+    }
 
     /**
      * 请求邮件验证码（REST 新路径）。
@@ -108,18 +132,117 @@ public class AuthorizeController {
 
     /**
      * 刷新访问令牌（REST 新路径）。
+     * 优先校验并轮换 HttpOnly Refresh Cookie；未携带 Cookie 且处于兼容模式时回退至 Bearer 刷新。
      *
-     * @param request 当前请求
+     * @param request  当前请求
+     * @param response 当前响应
      * @return 新令牌信息
      */
     @OperationLog(module = "登录校验模块", operationType = "新增", description = "refreshAccessToken")
     @PostMapping("/tokens/refresh")
     @Operation(summary = "刷新访问令牌（REST）")
-    public Result<RefreshTokenVO> refreshAccessToken(HttpServletRequest request) {
+    public Result<RefreshTokenVO> refreshAccessToken(HttpServletRequest request, HttpServletResponse response) {
+        if (refreshTokenSessionService != null && refreshTokenSessionService.isCookieSessionEnabled()) {
+            String rawRefreshCookie = extractRefreshCookie(request);
+            if (rawRefreshCookie != null) {
+                return refreshByCookie(rawRefreshCookie, request, response);
+            }
+            if (!refreshTokenSessionService.isLegacyBearerRefreshAllowed()) {
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                return Result.error(ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
+            }
+        }
+        return refreshByLegacyBearer(request, response);
+    }
+
+    private String extractRefreshCookie(HttpServletRequest request) {
+        if (request == null || refreshTokenSessionService == null) {
+            return null;
+        }
+        Cookie[] cookies = request.getCookies();
+        String cookieName = refreshTokenSessionService.cookieName();
+        if (cookies != null && cookieName != null) {
+            for (Cookie cookie : cookies) {
+                if (cookie != null && cookieName.equals(cookie.getName())
+                        && cookie.getValue() != null && !cookie.getValue().isBlank()) {
+                    return cookie.getValue().trim();
+                }
+            }
+        }
+        return refreshTokenSessionService.extractRefreshCookieHeader(request.getHeader(HttpHeaders.COOKIE));
+    }
+
+    private Result<RefreshTokenVO> refreshByCookie(
+            String rawRefreshCookie,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        Long requestTenantId = (Long) request.getAttribute(Const.ATTR_TENANT_ID);
+        RefreshTokenSessionService.RotationResult rotation;
+        try {
+            rotation = refreshTokenSessionService.rotate(
+                    rawRefreshCookie, requestTenantId, request.getContextPath());
+        } catch (RuntimeException exception) {
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            return Result.error(ResultEnum.SERVICE_UNAVAILABLE, null);
+        }
+
+        if (!rotation.isRotated()) {
+            response.addHeader(
+                    HttpHeaders.SET_COOKIE,
+                    refreshTokenSessionService.buildClearCookie(request.getContextPath()).toString());
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            return Result.error(ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
+        }
+
+        try {
+            if (!authorizationStateService.isTokenAuthorized(
+                    rotation.userId(),
+                    rotation.tenantId(),
+                    rotation.role(),
+                    rotation.scope(),
+                    rotation.authVersion())) {
+                refreshTokenSessionService.revokeFamily(rotation.familyId());
+                response.addHeader(
+                        HttpHeaders.SET_COOKIE,
+                        refreshTokenSessionService.buildClearCookie(request.getContextPath()).toString());
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                return Result.error(ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
+            }
+        } catch (RuntimeException exception) {
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            return Result.error(ResultEnum.SERVICE_UNAVAILABLE, null);
+        }
+
+        Date accessExpire = jwtUtils.expireTime(refreshTokenSessionService.accessTokenTtl());
+        String newAccessToken;
+        try {
+            newAccessToken = jwtUtils.createAccessJwt(
+                    rotation.userId(),
+                    rotation.tenantId(),
+                    rotation.username(),
+                    rotation.role(),
+                    rotation.authVersion(),
+                    accessExpire);
+        } catch (RuntimeException exception) {
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            return Result.error(ResultEnum.SERVICE_UNAVAILABLE, null);
+        }
+
+        if (newAccessToken == null) {
+            response.setStatus(429);
+            return Result.error(ResultEnum.PERMISSION_LIMIT, null);
+        }
+
+        response.addHeader(HttpHeaders.SET_COOKIE, rotation.cookie().toString());
+        return Result.success(new RefreshTokenVO(newAccessToken, accessExpire));
+    }
+
+    private Result<RefreshTokenVO> refreshByLegacyBearer(HttpServletRequest request, HttpServletResponse response) {
         String headerToken = request.getHeader("Authorization");
         DecodedJWT decoded = jwtUtils.resolveJwt(headerToken);
         if (decoded == null) {
-            return Result.error(cn.flying.common.constant.ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            return Result.error(ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
         }
         try {
             if (!authorizationStateService.isTokenAuthorized(
@@ -128,19 +251,23 @@ public class AuthorizeController {
                     jwtUtils.toRole(decoded),
                     jwtUtils.toScope(decoded),
                     jwtUtils.toAuthVersion(decoded))) {
-                return Result.error(cn.flying.common.constant.ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                return Result.error(ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
             }
         } catch (RuntimeException exception) {
-            return Result.error(cn.flying.common.constant.ResultEnum.SERVICE_UNAVAILABLE, null);
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            return Result.error(ResultEnum.SERVICE_UNAVAILABLE, null);
         }
         String newToken;
         try {
             newToken = jwtUtils.refreshJwt(headerToken);
         } catch (RuntimeException exception) {
-            return Result.error(cn.flying.common.constant.ResultEnum.SERVICE_UNAVAILABLE, null);
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            return Result.error(ResultEnum.SERVICE_UNAVAILABLE, null);
         }
         if (newToken == null) {
-            return Result.error(cn.flying.common.constant.ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            return Result.error(ResultEnum.PERMISSION_TOKEN_EXPIRED, null);
         }
         return Result.success(new RefreshTokenVO(newToken, jwtUtils.expireTime()));
     }

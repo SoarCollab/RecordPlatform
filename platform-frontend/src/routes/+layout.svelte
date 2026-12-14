@@ -1,9 +1,11 @@
 <script lang="ts">
   import "../app.css";
   import { ModeWatcher } from "mode-watcher";
+  import { QueryClientProvider } from "@tanstack/svelte-query";
   import { onNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { subscribeCredentialChanges } from "$api/client";
+  import { appQueryClient } from "$lib/queries/client";
   import { getStoredScopeHint } from "$utils/authSession";
   import { useNotifications } from "$stores/notifications.svelte";
   import { useSSE } from "$stores/sse.svelte";
@@ -43,6 +45,7 @@
   onMount(() => {
     const unsubscribe = subscribeCredentialChanges((snapshot) => {
       scopeHint = snapshot.scope;
+      appQueryClient.clear();
     });
 
     return () => {
@@ -70,9 +73,11 @@
   <link rel="icon" href={logo} />
   <link rel="apple-touch-icon" href={logo} />
 </svelte:head>
-<div class="bg-background min-h-screen">
-  {@render children()}
-</div>
+<QueryClientProvider client={appQueryClient}>
+  <div class="bg-background min-h-screen">
+    {@render children()}
+  </div>
+</QueryClientProvider>
 
 <!-- 下载管理器 -->
 {#if showDownloads}<DownloadManager />{/if}

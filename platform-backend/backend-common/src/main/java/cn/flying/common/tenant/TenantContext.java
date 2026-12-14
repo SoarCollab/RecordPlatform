@@ -6,34 +6,71 @@ import org.slf4j.LoggerFactory;
 import java.util.function.Supplier;
 
 /**
- * Thread-local tenant context for multi-tenant isolation.
- * <p>
- * Supports:
- * - Tenant ID management via ThreadLocal
- * - Ignore isolation flag for cross-tenant operations
- * - Context switching utilities for async tasks and scheduled jobs
+ * Multi-tenant execution context powered by JDK 25 {@link ScopedValue} (JEP 506) for structured
+ * scoped execution and virtual-thread propagation, with a {@link ThreadLocal} fallback for
+ * imperative servlet-filter and test callers.
  */
 public final class TenantContext {
 
     private static final Logger log = LoggerFactory.getLogger(TenantContext.class);
+    private static final ScopedValue<ScopedTenantState> SCOPED_CONTEXT = ScopedValue.newInstance();
     private static final ThreadLocal<Long> TENANT_HOLDER = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> IGNORE_ISOLATION = ThreadLocal.withInitial(() -> false);
     private static final long DEFAULT_TENANT_ID = 0L;
 
+    /**
+     * Checked-throwing action interface used by {@link #callWithContextChecked(Long, boolean, CheckedAction)}.
+     */
+    @FunctionalInterface
+    public interface CheckedAction<T, E extends Throwable> {
+        T execute() throws E;
+    }
+
+    /**
+     * Thread-confined state carrier bound inside a {@link ScopedValue} dynamic scope so nested
+     * imperative mutations stay isolated to the current scope and automatically vanish on scope exit.
+     */
+    private static final class ScopedTenantState {
+        private Long tenantId;
+        private boolean ignoreIsolation;
+
+        private ScopedTenantState(Long tenantId, boolean ignoreIsolation) {
+            this.tenantId = tenantId;
+            this.ignoreIsolation = ignoreIsolation;
+        }
+    }
+
     private TenantContext() {}
 
+    /**
+     * Sets the active tenant ID in the current scoped frame (or ThreadLocal fallback).
+     */
     public static void setTenantId(Long tenantId) {
-        if (tenantId != null) {
+        if (tenantId == null) {
+            return;
+        }
+        if (SCOPED_CONTEXT.isBound()) {
+            SCOPED_CONTEXT.get().tenantId = tenantId;
+        } else {
             TENANT_HOLDER.set(tenantId);
         }
     }
 
+    /**
+     * Returns the active tenant ID, or {@code null} when none is bound.
+     */
     public static Long getTenantId() {
+        if (SCOPED_CONTEXT.isBound()) {
+            return SCOPED_CONTEXT.get().tenantId;
+        }
         return TENANT_HOLDER.get();
     }
 
+    /**
+     * Returns the active tenant ID or falls back to {@code 0L} with a warning log.
+     */
     public static Long getTenantIdOrDefault() {
-        Long tenantId = TENANT_HOLDER.get();
+        Long tenantId = getTenantId();
         if (tenantId == null) {
             log.warn("TenantContext not set, using default tenant_id={}. " +
                     "This may indicate missing tenant context in async task, MQ consumer, or test.", DEFAULT_TENANT_ID);
@@ -42,25 +79,47 @@ public final class TenantContext {
         return tenantId;
     }
 
+    /**
+     * Clears the tenant ID and isolation flag from the active scoped frame or ThreadLocal fallback.
+     */
     public static void clear() {
-        TENANT_HOLDER.remove();
-        IGNORE_ISOLATION.remove();
+        if (SCOPED_CONTEXT.isBound()) {
+            ScopedTenantState state = SCOPED_CONTEXT.get();
+            state.tenantId = null;
+            state.ignoreIsolation = false;
+        } else {
+            TENANT_HOLDER.remove();
+            IGNORE_ISOLATION.remove();
+        }
+    }
+
+    /**
+     * Returns {@code true} when the current thread is executing inside a JEP 506 {@link ScopedValue} binding.
+     */
+    public static boolean isScopedValueBound() {
+        return SCOPED_CONTEXT.isBound();
     }
 
     // ========== Ignore Isolation Support ==========
 
     /**
      * Set ignore isolation flag. When true, TenantLineInterceptor will skip tenant filtering.
-     * Use this for cross-tenant operations like scheduled cleanup tasks.
      */
     public static void setIgnoreIsolation(boolean ignore) {
-        IGNORE_ISOLATION.set(ignore);
+        if (SCOPED_CONTEXT.isBound()) {
+            SCOPED_CONTEXT.get().ignoreIsolation = ignore;
+        } else {
+            IGNORE_ISOLATION.set(ignore);
+        }
     }
 
     /**
      * Check if tenant isolation should be ignored.
      */
     public static boolean isIgnoreIsolation() {
+        if (SCOPED_CONTEXT.isBound()) {
+            return SCOPED_CONTEXT.get().ignoreIsolation;
+        }
         return Boolean.TRUE.equals(IGNORE_ISOLATION.get());
     }
 
@@ -68,99 +127,94 @@ public final class TenantContext {
      * Clear ignore isolation flag.
      */
     public static void clearIgnoreIsolation() {
-        IGNORE_ISOLATION.remove();
+        if (SCOPED_CONTEXT.isBound()) {
+            SCOPED_CONTEXT.get().ignoreIsolation = false;
+        } else {
+            IGNORE_ISOLATION.remove();
+        }
     }
 
     /**
      * Check if tenant context is set.
      */
     public static boolean isSet() {
-        return TENANT_HOLDER.get() != null;
+        return getTenantId() != null;
     }
 
     /**
      * Require tenant context to be set, throw exception if not.
-     * Use this for critical operations that must have tenant isolation.
      */
     public static Long requireTenantId() {
-        Long tenantId = TENANT_HOLDER.get();
+        Long tenantId = getTenantId();
         if (tenantId == null) {
             throw new IllegalStateException("TenantContext not set - tenant isolation required");
         }
         return tenantId;
     }
 
+    // ========== ScopedValue Structured Execution ==========
+
+    /**
+     * Executes an action within a structured {@link ScopedValue} binding capturing both tenant ID
+     * and isolation flag without allocating or retaining {@link ThreadLocal} entries.
+     */
+    public static void runWithContext(Long tenantId, boolean ignoreIsolation, Runnable action) {
+        ScopedValue.where(SCOPED_CONTEXT, new ScopedTenantState(tenantId, ignoreIsolation))
+                .run(action);
+    }
+
+    /**
+     * Executes a supplier within a structured {@link ScopedValue} binding capturing both tenant ID
+     * and isolation flag.
+     */
+    public static <T> T callWithContext(Long tenantId, boolean ignoreIsolation, Supplier<T> action) {
+        return ScopedValue.where(SCOPED_CONTEXT, new ScopedTenantState(tenantId, ignoreIsolation))
+                .call(action::get);
+    }
+
+    /**
+     * Executes a checked-throwing action within a structured {@link ScopedValue} binding.
+     */
+    public static <T, E extends Throwable> T callWithContextChecked(
+            Long tenantId,
+            boolean ignoreIsolation,
+            CheckedAction<T, E> action) throws E {
+        return ScopedValue.where(SCOPED_CONTEXT, new ScopedTenantState(tenantId, ignoreIsolation))
+                .call(action::execute);
+    }
+
     /**
      * Execute action within specified tenant context (no return value).
-     * Restores original context after execution.
+     * Automatically restores original context after execution via {@link ScopedValue}.
      */
     public static void runWithTenant(Long tenantId, Runnable action) {
-        Long previous = getTenantId();
-        try {
-            setTenantId(tenantId);
-            action.run();
-        } finally {
-            if (previous == null) {
-                clear();
-            } else {
-                setTenantId(previous);
-            }
-        }
+        Long effectiveTenantId = tenantId != null ? tenantId : getTenantId();
+        runWithContext(effectiveTenantId, isIgnoreIsolation(), action);
     }
 
     /**
      * Execute action within specified tenant context (with return value).
-     * Restores original context after execution.
+     * Automatically restores original context after execution via {@link ScopedValue}.
      */
     public static <T> T callWithTenant(Long tenantId, Supplier<T> action) {
-        Long previous = getTenantId();
-        try {
-            setTenantId(tenantId);
-            return action.get();
-        } finally {
-            if (previous == null) {
-                clear();
-            } else {
-                setTenantId(previous);
-            }
-        }
+        Long effectiveTenantId = tenantId != null ? tenantId : getTenantId();
+        return callWithContext(effectiveTenantId, isIgnoreIsolation(), action);
     }
 
     /**
-     * 在指定租户内执行操作，并在执行期间强制启用租户隔离。
-     * 适用于从窄全局元数据查询恢复 owner tenant 后的完整数据访问。
+     * Executes an action inside the specified tenant while strictly enforcing tenant isolation.
      */
     public static void runWithTenantIsolation(Long tenantId, Runnable action) {
-        Long previousTenantId = getTenantId();
-        boolean previousIgnoreIsolation = isIgnoreIsolation();
-        try {
-            TENANT_HOLDER.set(requireIsolationTenantId(tenantId));
-            IGNORE_ISOLATION.set(false);
-            action.run();
-        } finally {
-            restoreContext(previousTenantId, previousIgnoreIsolation);
-        }
+        runWithContext(requireIsolationTenantId(tenantId), false, action);
     }
 
     /**
-     * 在指定租户内执行有返回值的操作，并在执行期间强制启用租户隔离。
-     * 结束时完整恢复调用前的租户与跨租户标志。
+     * Executes a supplier inside the specified tenant while strictly enforcing tenant isolation.
      */
     public static <T> T callWithTenantIsolation(Long tenantId, Supplier<T> action) {
-        Long previousTenantId = getTenantId();
-        boolean previousIgnoreIsolation = isIgnoreIsolation();
-        try {
-            TENANT_HOLDER.set(requireIsolationTenantId(tenantId));
-            IGNORE_ISOLATION.set(false);
-            return action.get();
-        } finally {
-            restoreContext(previousTenantId, previousIgnoreIsolation);
-        }
+        return callWithContext(requireIsolationTenantId(tenantId), false, action);
     }
 
-    /**
-     * 校验隔离执行必须具备明确租户，防止空值沿用调用方上下文。
-     */
     private static Long requireIsolationTenantId(Long tenantId) {
         if (tenantId == null) {
             throw new IllegalArgumentException("tenantId must not be null for isolated execution");
@@ -168,57 +222,21 @@ public final class TenantContext {
         return tenantId;
     }
 
-    /**
-     * 恢复隔离执行前的完整线程上下文。
-     */
-    private static void restoreContext(Long previousTenantId, boolean previousIgnoreIsolation) {
-        if (previousTenantId == null) {
-            TENANT_HOLDER.remove();
-        } else {
-            TENANT_HOLDER.set(previousTenantId);
-        }
-        if (previousIgnoreIsolation) {
-            IGNORE_ISOLATION.set(true);
-        } else {
-            IGNORE_ISOLATION.remove();
-        }
-    }
-
     // ========== Cross-Tenant Operation Support ==========
 
     /**
      * Execute action without tenant isolation (cross-tenant query).
-     * Use this for system-level operations that need to access all tenants' data.
-     * Restores original isolation state after execution.
-     *
-     * @param action the action to execute
-     * @param <T> return type
-     * @return the result of the action
+     * Restores original isolation state automatically via {@link ScopedValue}.
      */
     public static <T> T runWithoutIsolation(Supplier<T> action) {
-        boolean previousIgnore = isIgnoreIsolation();
-        try {
-            setIgnoreIsolation(true);
-            return action.get();
-        } finally {
-            setIgnoreIsolation(previousIgnore);
-        }
+        return callWithContext(getTenantId(), true, action);
     }
 
     /**
      * Execute action without tenant isolation (cross-tenant query).
-     * Use this for system-level operations that need to access all tenants' data.
-     * Restores original isolation state after execution.
-     *
-     * @param action the action to execute
+     * Restores original isolation state automatically via {@link ScopedValue}.
      */
     public static void runWithoutIsolation(Runnable action) {
-        boolean previousIgnore = isIgnoreIsolation();
-        try {
-            setIgnoreIsolation(true);
-            action.run();
-        } finally {
-            setIgnoreIsolation(previousIgnore);
-        }
+        runWithContext(getTenantId(), true, action);
     }
 }

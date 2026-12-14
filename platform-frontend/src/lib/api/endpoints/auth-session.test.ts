@@ -358,4 +358,27 @@ describe("scope-bound authentication transport", () => {
     client.clearToken();
     expect(listener).toHaveBeenCalledOnce();
   });
+
+  it("keeps access token out of localStorage and restores memory session via silent cookie refresh", async () => {
+    await auth.login(
+      { username: "tenant-operator", password: "fixture" },
+      true,
+      "tenant",
+    );
+    expect(client.getToken()).toBe("tenant-token");
+    expect(localStorage.getItem(client.TOKEN_KEY)).toBeNull();
+    expect(sessionStorage.getItem(client.TOKEN_KEY)).toBeNull();
+    expect(helpers.getPersistedRefreshScopeHint()).toBe("tenant");
+
+    // Simulate page reload wiping JS module memory while HttpOnly cookie & non-sensitive scope hint remain
+    helpers.clearMemoryCredential();
+    expect(client.getToken()).toBeNull();
+
+    const refreshed = await auth.silentRefreshSession(
+      helpers.getPersistedRefreshScopeHint(),
+    );
+    expect(refreshed?.token).toBe("refreshed-token");
+    expect(client.getToken()).toBe("refreshed-token");
+    expect(localStorage.getItem(client.TOKEN_KEY)).toBeNull();
+  });
 });

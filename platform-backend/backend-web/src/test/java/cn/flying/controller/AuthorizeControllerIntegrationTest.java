@@ -449,6 +449,19 @@ class AuthorizeControllerIntegrationTest extends BaseControllerIntegrationTest {
                             .header(HEADER_TENANT_ID, testTenantId))
                     .andExpect(status().isUnauthorized());
         }
+
+        @Test
+        @DisplayName("GET /capabilities - Should expose session mode and extension flags")
+        void capabilities_shouldExposeAuthCapabilities() throws Exception {
+            mockMvc.perform(get(BASE_URL + "/capabilities")
+                            .header(HEADER_TENANT_ID, testTenantId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(200))
+                    .andExpect(jsonPath("$.data.sessionMode").value("DUAL"))
+                    .andExpect(jsonPath("$.data.refreshCookieEnabled").value(true))
+                    .andExpect(jsonPath("$.data.passkeyEnabled").value(false))
+                    .andExpect(jsonPath("$.data.oidcEnabled").value(false));
+        }
     }
 
     @Nested

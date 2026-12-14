@@ -345,6 +345,7 @@ describe("composed platform authentication boundary", () => {
     validationGate = gate.promise;
     capabilities = ["platform:tenant:read"];
     localStorage.setItem(client.TOKEN_KEY, "replacement-platform-token");
+    localStorage.setItem(client.TOKEN_EXPIRE_KEY, expiry);
     storageChanged(client.TOKEN_KEY);
     try {
       await waitFor(() =>

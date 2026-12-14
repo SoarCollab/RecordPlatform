@@ -118,6 +118,20 @@ security:
   authorization-state:
     cache-ttl: ${AUTHORIZATION_STATE_CACHE_TTL:30s}
 
+# Session security rollout (DUAL accepts HttpOnly refresh cookies and legacy Bearer refresh;
+# COOKIE enforces cookie rotation only; LEGACY keeps legacy Bearer-only refresh).
+auth:
+  session:
+    mode: ${AUTH_SESSION_MODE:DUAL}
+    access-token-ttl-minutes: ${AUTH_SESSION_ACCESS_TTL_MINUTES:15}
+    refresh-token-ttl-days: ${AUTH_SESSION_REFRESH_TTL_DAYS:7}
+    cookie-name: ${AUTH_SESSION_COOKIE_NAME:rp_refresh_token}
+    cookie-path: ${AUTH_SESSION_COOKIE_PATH:}
+    cookie-same-site: ${AUTH_SESSION_COOKIE_SAME_SITE:Lax}
+    cookie-secure: ${AUTH_SESSION_COOKIE_SECURE:false}
+    passkey-enabled: ${AUTH_PASSKEY_ENABLED:false}
+    oidc-enabled: ${AUTH_OIDC_ENABLED:false}
+
 # One-time local password-file bootstrap. Never place password content in configuration.
 platform:
   bootstrap:

@@ -3981,6 +3981,7 @@ Operational defaults: backfill worker enabled, apply disabled, run lease 300 sec
 
 ### 21.1 Current Primary REST Endpoints
 
+- `GET /api/v1/auth/capabilities`
 - `POST /api/v1/auth/login` (Spring Security managed endpoint)
 - `POST /api/v1/auth/logout` (Spring Security managed endpoint)
 - `POST /api/v1/auth/verification-codes`

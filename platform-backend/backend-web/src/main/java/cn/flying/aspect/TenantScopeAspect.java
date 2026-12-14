@@ -40,38 +40,23 @@ public class TenantScopeAspect {
      */
     @Around("@annotation(tenantScope)")
     public Object handleTenantScope(ProceedingJoinPoint pjp, TenantScope tenantScope) throws Throwable {
-        // 保存原始状态
         Long originalTenantId = TenantContext.getTenantId();
         boolean originalIgnoreIsolation = TenantContext.isIgnoreIsolation();
 
+        Long targetTenantId = tenantScope.tenantId() > 0 ? tenantScope.tenantId() : originalTenantId;
+        boolean targetIgnoreIsolation = tenantScope.ignoreIsolation() || originalIgnoreIsolation;
         String methodName = pjp.getSignature().toShortString();
 
+        if (tenantScope.ignoreIsolation()) {
+            log.debug("[TenantScope] Method {} executing with tenant isolation DISABLED", methodName);
+        }
+        if (tenantScope.tenantId() > 0) {
+            log.debug("[TenantScope] Method {} executing as tenant {}", methodName, tenantScope.tenantId());
+        }
+
         try {
-            // 应用注解配置
-            if (tenantScope.ignoreIsolation()) {
-                TenantContext.setIgnoreIsolation(true);
-                log.debug("[TenantScope] Method {} executing with tenant isolation DISABLED", methodName);
-            }
-
-            if (tenantScope.tenantId() > 0) {
-                TenantContext.setTenantId(tenantScope.tenantId());
-                log.debug("[TenantScope] Method {} executing as tenant {}", methodName, tenantScope.tenantId());
-            }
-
-            // 执行目标方法
-            return pjp.proceed();
-
+            return TenantContext.callWithContextChecked(targetTenantId, targetIgnoreIsolation, pjp::proceed);
         } finally {
-            // 恢复原始状态
-            TenantContext.setIgnoreIsolation(originalIgnoreIsolation);
-
-            if (originalTenantId == null) {
-                // 如果原来没有设置租户ID，则清除
-                TenantContext.clear();
-            } else {
-                TenantContext.setTenantId(originalTenantId);
-            }
-
             log.debug("[TenantScope] Method {} completed, restored tenant context: tenantId={}, ignoreIsolation={}",
                     methodName, originalTenantId, originalIgnoreIsolation);
         }

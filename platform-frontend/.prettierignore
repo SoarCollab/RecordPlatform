@@ -4,4 +4,6 @@ dist
 coverage
 pnpm-lock.yaml
 src/lib/api/types/generated.ts
+src/lib/paraglide/
+project.inlang/cache/
 output/

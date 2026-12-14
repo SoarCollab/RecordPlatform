@@ -136,6 +136,10 @@ class ControllerCoverageBoostTest {
     @Mock
     private cn.flying.service.auth.AuthorizationStateService authorizationStateService;
     @Mock
+    private cn.flying.service.auth.RefreshTokenSessionService refreshTokenSessionService;
+    @Mock
+    private cn.flying.service.auth.extension.AuthExtensionRegistry authExtensionRegistry;
+    @Mock
     private com.auth0.jwt.interfaces.DecodedJWT decodedJwt;
 
     private AuthorizeController authorizeController;
@@ -163,7 +167,13 @@ class ControllerCoverageBoostTest {
 
         ControllerUtils controllerUtils = new ControllerUtils();
 
-        authorizeController = new AuthorizeController(accountService, controllerUtils, jwtUtils, authorizationStateService);
+        authorizeController = new AuthorizeController(
+                accountService,
+                controllerUtils,
+                jwtUtils,
+                authorizationStateService,
+                refreshTokenSessionService,
+                authExtensionRegistry);
         accountController = new AccountController(accountService, controllerUtils);
         messageController = new MessageController(messageService);
         conversationController = new ConversationController(conversationService, messageService);
@@ -226,11 +236,18 @@ class ControllerCoverageBoostTest {
         when(authorizationStateService.isTokenAuthorized(1L, 2L, "user", "tenant", 0L)).thenReturn(true);
         when(jwtUtils.refreshJwt("Bearer old-token")).thenReturn("new-token").thenReturn(null);
         when(jwtUtils.expireTime()).thenReturn(new Date(1700000000000L));
-        Result<RefreshTokenVO> refreshSuccess = authorizeController.refreshAccessToken(refreshRequest);
-        Result<RefreshTokenVO> refreshExpired = authorizeController.refreshAccessToken(refreshRequest);
+        when(refreshTokenSessionService.isCookieSessionEnabled()).thenReturn(true);
+        when(refreshTokenSessionService.isLegacyBearerRefreshAllowed()).thenReturn(true);
+        when(refreshTokenSessionService.cookieName()).thenReturn(Const.DEFAULT_REFRESH_COOKIE_NAME);
+        when(refreshTokenSessionService.extractRefreshCookieHeader(any())).thenReturn(null);
+        org.springframework.mock.web.MockHttpServletResponse refreshResponse =
+                new org.springframework.mock.web.MockHttpServletResponse();
+        Result<RefreshTokenVO> refreshSuccess = authorizeController.refreshAccessToken(refreshRequest, refreshResponse);
+        Result<RefreshTokenVO> refreshExpired = authorizeController.refreshAccessToken(refreshRequest, refreshResponse);
         assertEquals(ResultEnum.SUCCESS.getCode(), refreshSuccess.getCode());
         assertEquals("new-token", refreshSuccess.getData().getToken());
         assertEquals(ResultEnum.PERMISSION_TOKEN_EXPIRED.getCode(), refreshExpired.getCode());
+        assertEquals(401, refreshResponse.getStatus());
 
         MockHttpServletRequest sseRequest = new MockHttpServletRequest();
         sseRequest.setAttribute(Const.ATTR_USER_ID, 1L);
@@ -284,13 +301,67 @@ class ControllerCoverageBoostTest {
         when(jwtUtils.refreshJwt("Bearer old-token"))
                 .thenThrow(new IllegalStateException("redis unavailable"));
 
-        Result<RefreshTokenVO> stale = authorizeController.refreshAccessToken(request);
-        Result<RefreshTokenVO> stateUnavailable = authorizeController.refreshAccessToken(request);
-        Result<RefreshTokenVO> refreshUnavailable = authorizeController.refreshAccessToken(request);
+        when(refreshTokenSessionService.isCookieSessionEnabled()).thenReturn(false);
+        org.springframework.mock.web.MockHttpServletResponse response =
+                new org.springframework.mock.web.MockHttpServletResponse();
+        Result<RefreshTokenVO> stale = authorizeController.refreshAccessToken(request, response);
+        Result<RefreshTokenVO> stateUnavailable = authorizeController.refreshAccessToken(request, response);
+        Result<RefreshTokenVO> refreshUnavailable = authorizeController.refreshAccessToken(request, response);
 
         assertEquals(ResultEnum.PERMISSION_TOKEN_EXPIRED.getCode(), stale.getCode());
         assertEquals(ResultEnum.SERVICE_UNAVAILABLE.getCode(), stateUnavailable.getCode());
         assertEquals(ResultEnum.SERVICE_UNAVAILABLE.getCode(), refreshUnavailable.getCode());
+    }
+
+    /** Covers HttpOnly refresh cookie rotation, reuse revocation, and auth capabilities endpoint. */
+    @Test
+    void shouldCoverCookieRefreshRotationAndCapabilities() {
+        MockHttpServletRequest capRequest = new MockHttpServletRequest();
+        capRequest.setAttribute(Const.ATTR_TENANT_ID, 2L);
+        when(authExtensionRegistry.describeCapabilities(2L)).thenReturn(
+                new cn.flying.dao.vo.auth.AuthCapabilitiesVO("DUAL", true, false, false, List.of()));
+        var capResult = authorizeController.getAuthCapabilities(capRequest);
+        assertEquals(ResultEnum.SUCCESS.getCode(), capResult.getCode());
+        assertEquals("DUAL", capResult.getData().getSessionMode());
+
+        MockHttpServletRequest cookieRequest = new MockHttpServletRequest();
+        cookieRequest.setAttribute(Const.ATTR_TENANT_ID, 2L);
+        cookieRequest.setContextPath("/record-platform");
+        cookieRequest.setCookies(new jakarta.servlet.http.Cookie(Const.DEFAULT_REFRESH_COOKIE_NAME, "raw-cookie"));
+        org.springframework.mock.web.MockHttpServletResponse rotatedResponse =
+                new org.springframework.mock.web.MockHttpServletResponse();
+        org.springframework.http.ResponseCookie rotatedCookie =
+                org.springframework.http.ResponseCookie.from(Const.DEFAULT_REFRESH_COOKIE_NAME, "new-cookie")
+                        .httpOnly(true).path("/record-platform/api/v1/auth").build();
+        org.springframework.http.ResponseCookie clearCookie =
+                org.springframework.http.ResponseCookie.from(Const.DEFAULT_REFRESH_COOKIE_NAME, "")
+                        .httpOnly(true).maxAge(java.time.Duration.ZERO).path("/record-platform/api/v1/auth").build();
+
+        when(refreshTokenSessionService.isCookieSessionEnabled()).thenReturn(true);
+        when(refreshTokenSessionService.cookieName()).thenReturn(Const.DEFAULT_REFRESH_COOKIE_NAME);
+        when(refreshTokenSessionService.rotate("raw-cookie", 2L, "/record-platform")).thenReturn(
+                new cn.flying.service.auth.RefreshTokenSessionService.RotationResult(
+                        cn.flying.service.auth.RefreshTokenSessionService.RotationStatus.ROTATED,
+                        "fam-1", 1L, 2L, "alice", "user", "tenant", 0L, "new-cookie", rotatedCookie),
+                cn.flying.service.auth.RefreshTokenSessionService.RotationResult.reuseDetected("fam-1"));
+        when(refreshTokenSessionService.accessTokenTtl()).thenReturn(java.time.Duration.ofMinutes(15));
+        when(refreshTokenSessionService.buildClearCookie("/record-platform")).thenReturn(clearCookie);
+        when(authorizationStateService.isTokenAuthorized(1L, 2L, "user", "tenant", 0L)).thenReturn(true);
+        Date exp = new Date(1700000900000L);
+        when(jwtUtils.expireTime(java.time.Duration.ofMinutes(15))).thenReturn(exp);
+        when(jwtUtils.createAccessJwt(1L, 2L, "alice", "user", 0L, exp)).thenReturn("short-access-jwt");
+
+        Result<RefreshTokenVO> rotated = authorizeController.refreshAccessToken(cookieRequest, rotatedResponse);
+        assertEquals(ResultEnum.SUCCESS.getCode(), rotated.getCode());
+        assertEquals("short-access-jwt", rotated.getData().getToken());
+        org.junit.jupiter.api.Assertions.assertTrue(rotatedResponse.getHeader("Set-Cookie").contains("new-cookie"));
+
+        org.springframework.mock.web.MockHttpServletResponse reusedResponse =
+                new org.springframework.mock.web.MockHttpServletResponse();
+        Result<RefreshTokenVO> reused = authorizeController.refreshAccessToken(cookieRequest, reusedResponse);
+        assertEquals(ResultEnum.PERMISSION_TOKEN_EXPIRED.getCode(), reused.getCode());
+        assertEquals(401, reusedResponse.getStatus());
+        org.junit.jupiter.api.Assertions.assertTrue(reusedResponse.getHeader("Set-Cookie").contains("Max-Age=0"));
     }
 
     /**

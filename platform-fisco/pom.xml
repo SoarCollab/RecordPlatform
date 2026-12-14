@@ -235,14 +235,14 @@
                 <artifactId>maven-enforcer-plugin</artifactId>
                 <executions>
                     <execution>
-                        <id>enforce-java-21</id>
+                        <id>enforce-java-25</id>
                         <goals>
                             <goal>enforce</goal>
                         </goals>
                         <configuration>
                             <rules>
                                 <requireJavaVersion>
-                                    <version>[21,22)</version>
+                                    <version>[25,26)</version>
                                 </requireJavaVersion>
                             </rules>
                         </configuration>

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "app_name": "RecordPlatform",
+  "nav_dashboard": "Dashboard",
+  "nav_files": "My Files",
+  "nav_upload": "Upload",
+  "nav_shares": "My Shares",
+  "nav_friends": "Friends",
+  "nav_messages": "Messages",
+  "nav_settings": "Settings",
+  "nav_platform": "Control Plane",
+  "nav_admin_files": "File Governance",
+  "auth_login_title": "Sign in to RecordPlatform",
+  "auth_logout": "Sign out",
+  "auth_session_cookie_badge": "HttpOnly Rotating Session",
+  "files_heading": "File Attestation Vault",
+  "files_upload_cta": "Upload File",
+  "files_refresh_cta": "Refresh",
+  "files_empty_state": "No files stored yet",
+  "locale_toggle_label": "Switch Language",
+  "locale_zh": "中文",
+  "locale_en": "English"
+}

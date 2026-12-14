@@ -955,6 +955,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取认证与扩展能力 */
+        get: operations["getAuthCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -4074,6 +4091,19 @@ export interface components {
             /** @description 用户名 */
             username?: string;
         };
+        /** @description 认证会话与扩展能力发现响应 */
+        AuthCapabilitiesVO: {
+            /** @description 是否启用租户 OIDC 联邦登录能力 */
+            oidcEnabled?: boolean;
+            /** @description 当前租户可用的 OIDC 提供方列表 */
+            oidcProviders?: components["schemas"]["OidcProviderSummary"][];
+            /** @description 是否启用 Passkey / WebAuthn 登录能力 */
+            passkeyEnabled?: boolean;
+            /** @description 是否启用 HttpOnly Refresh Cookie 轮换 */
+            refreshCookieEnabled?: boolean;
+            /** @description 会话刷新模式：DUAL / COOKIE / LEGACY */
+            sessionMode?: string;
+        };
         /** @description 批量下载质量指标上报请求 */
         BatchDownloadMetricsReportVO: {
             /** @description 批次ID */
@@ -5768,6 +5798,15 @@ export interface components {
             /** @description 系统统计信息 */
             systemStats?: components["schemas"]["SystemStatsVO"];
         };
+        /** @description OIDC 身份提供方摘要 */
+        OidcProviderSummary: {
+            /** @description 授权入口 URL */
+            authorizationEndpoint?: string;
+            /** @description 展示名称 */
+            displayName?: string;
+            /** @description 提供方标识 */
+            providerId?: string;
+        };
         OrderItem: {
             asc?: boolean;
             column?: string;
@@ -6535,6 +6574,18 @@ export interface components {
             code?: number;
             /** @description 结果数据 */
             data?: components["schemas"]["AttestationBatchProductionStatusVO"];
+            /** @description 提示信息 */
+            message?: string;
+        };
+        /** @description 返回结果封装 */
+        ResultAuthCapabilitiesVO: {
+            /**
+             * Format: int32
+             * @description 操作代码
+             */
+            code?: number;
+            /** @description 结果数据 */
+            data?: components["schemas"]["AuthCapabilitiesVO"];
             /** @description 提示信息 */
             message?: string;
         };
@@ -10112,6 +10163,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ResultString"];
+                };
+            };
+        };
+    };
+    getAuthCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ResultAuthCapabilitiesVO"];
                 };
             };
         };

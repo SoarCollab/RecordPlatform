@@ -10,6 +10,7 @@ import {
 } from "$api/client";
 import * as authApi from "$api/endpoints/auth";
 import { getPlatformSession } from "$api/endpoints/platform";
+import { getPersistedRefreshScopeHint } from "$utils/authSession";
 import { ResultCode } from "$api/types/common";
 import type {
   AccountVO,
@@ -91,7 +92,7 @@ function superseded(): DOMException {
 
 /** Explicitly restore one credential, sharing an in-flight validation with all callers. */
 async function initializeSession(): Promise<void> {
-  const snapshot = getCredentialSnapshot();
+  let snapshot = getCredentialSnapshot();
   if (
     changingSession &&
     changingSession.snapshot.token === snapshot.token &&
@@ -99,6 +100,13 @@ async function initializeSession(): Promise<void> {
   ) {
     // A layout must not restore the credential an explicit login/logout is replacing.
     throw superseded();
+  }
+  if (!snapshot.token && browser) {
+    const refreshScopeHint = getPersistedRefreshScopeHint();
+    if (refreshScopeHint) {
+      await authApi.silentRefreshSession(refreshScopeHint);
+      snapshot = getCredentialSnapshot();
+    }
   }
   if (!snapshot.token) {
     invalidateIdentity();

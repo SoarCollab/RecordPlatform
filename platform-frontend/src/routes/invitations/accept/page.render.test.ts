@@ -87,6 +87,7 @@ async function submitInvitation(): Promise<void> {
 
 describe("invitation acceptance page", () => {
   beforeEach(() => {
+    client.clearToken();
     auth.isAuthenticated = false;
     auth.scope = null;
     auth.logout.mockReset().mockResolvedValue(undefined);
@@ -180,7 +181,8 @@ describe("invitation acceptance page", () => {
       );
       expect(notifications.error).not.toHaveBeenCalled();
       const storage = rememberMe ? localStorage : sessionStorage;
-      expect(storage.getItem(client.TOKEN_KEY)).toBe("existing-session-token");
+      expect(client.getToken()).toBe("existing-session-token");
+      expect(storage.getItem(client.TOKEN_KEY)).toBeNull();
     },
   );
 

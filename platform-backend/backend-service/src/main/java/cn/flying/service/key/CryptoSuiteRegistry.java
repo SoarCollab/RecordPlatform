@@ -87,7 +87,8 @@ public class CryptoSuiteRegistry {
             case ACTIVE, DEPRECATED -> CryptoSuiteFailureReason.NONE;
             case DISABLED -> CryptoSuiteFailureReason.DISABLED_FOR_READ;
             case UNSUPPORTED -> CryptoSuiteFailureReason.UNSUPPORTED;
-            case EXPERIMENTAL -> CryptoSuiteFailureReason.EXPERIMENTAL_NOT_ALLOWED;
+            case EXPERIMENTAL -> experimentalReadAllowed(definition)
+                    ? CryptoSuiteFailureReason.NONE : CryptoSuiteFailureReason.EXPERIMENTAL_NOT_ALLOWED;
         };
         if (reason != CryptoSuiteFailureReason.NONE) {
             throw decisionFailure(type, "read", reason, true);
@@ -233,6 +234,15 @@ public class CryptoSuiteRegistry {
     }
 
     /**
+     * Allows experimental reads/verifications only in explicitly non-production experimental configurations.
+     */
+    private boolean experimentalReadAllowed(CryptoSuiteDefinition definition) {
+        return !properties.isProductionMode()
+                && properties.isAllowExperimentalWrites()
+                && definition.productionWriteAllowed();
+    }
+
+    /**
      * Validates that lifecycle overrides only tighten known catalog entries with ordered timestamps.
      */
     private void validateLifecycleOverrides() {
@@ -329,17 +339,19 @@ public class CryptoSuiteRegistry {
                 CryptoSuiteStatus.ACTIVE, P1_INTRODUCED, Set.of("ED25519", "JWS-EDDSA"),
                 Set.of(CryptoSuiteIds.ED25519_JWS_V1), true, false));
         register(catalog, definition(CryptoSuiteIds.ML_DSA_65_DRAFT,
-                CryptoSuiteType.SIGNATURE, "unimplemented-pqc", 0,
-                CryptoSuiteStatus.EXPERIMENTAL, P3_INTRODUCED, Set.of("NO-RUNTIME-PROVIDER"),
-                Set.of(), false, false));
+                CryptoSuiteType.SIGNATURE, CryptoSuiteIds.LOCAL_ML_DSA_65_PROVIDER, 1,
+                CryptoSuiteStatus.EXPERIMENTAL, P3_INTRODUCED,
+                Set.of("ML-DSA-65", "FIPS-204", "JEP-497", "JWS-ML-DSA-65"),
+                Set.of(CryptoSuiteIds.ML_DSA_65_DRAFT), true, false));
         register(catalog, definition(CryptoSuiteIds.NO_KEM_V1,
                 CryptoSuiteType.KEM, CryptoSuiteIds.NO_PROVIDER, 1,
                 CryptoSuiteStatus.ACTIVE, P1_INTRODUCED, Set.of("NO-KEY-ESTABLISHMENT"),
                 Set.of(CryptoSuiteIds.NO_KEM_V1), true, false));
         register(catalog, definition(CryptoSuiteIds.ML_KEM_768_DRAFT,
-                CryptoSuiteType.KEM, "unimplemented-pqc", 0,
-                CryptoSuiteStatus.EXPERIMENTAL, P3_INTRODUCED, Set.of("NO-RUNTIME-PROVIDER"),
-                Set.of(), false, false));
+                CryptoSuiteType.KEM, CryptoSuiteIds.LOCAL_ML_KEM_768_PROVIDER, 1,
+                CryptoSuiteStatus.EXPERIMENTAL, P3_INTRODUCED,
+                Set.of("ML-KEM-768", "FIPS-203", "JEP-496", "HKDF-SHA256", "AES-256-GCM"),
+                Set.of(CryptoSuiteIds.ML_KEM_768_DRAFT), true, false));
         register(catalog, definition(CryptoSuiteIds.MERKLE_SHA256_V1,
                 CryptoSuiteType.PROOF, CryptoSuiteIds.MERKLE_PROVIDER, 1,
                 CryptoSuiteStatus.ACTIVE, P1_INTRODUCED, Set.of("SHA-256", "ORDERED-MERKLE-PATH"),
@@ -348,6 +360,11 @@ public class CryptoSuiteRegistry {
                 CryptoSuiteType.PROOF, CryptoSuiteIds.LOCAL_ED25519_PROVIDER, 1,
                 CryptoSuiteStatus.ACTIVE, P1_INTRODUCED, Set.of("SIGNED-PROOF-ZIP-V2", "ED25519"),
                 Set.of(CryptoSuiteIds.SIGNED_PROOF_ZIP_V2), true, false));
+        register(catalog, definition(CryptoSuiteIds.SIGNED_PROOF_ZIP_V2_PQC_DRAFT,
+                CryptoSuiteType.PROOF, CryptoSuiteIds.LOCAL_ML_DSA_65_PROVIDER, 1,
+                CryptoSuiteStatus.EXPERIMENTAL, P3_INTRODUCED,
+                Set.of("SIGNED-PROOF-ZIP-V2", "ML-DSA-65", "FIPS-204"),
+                Set.of(CryptoSuiteIds.SIGNED_PROOF_ZIP_V2_PQC_DRAFT), true, false));
         return Map.copyOf(catalog);
     }
 
