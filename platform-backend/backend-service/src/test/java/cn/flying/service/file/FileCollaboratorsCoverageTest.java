@@ -451,6 +451,16 @@ class FileCollaboratorsCoverageTest {
         @Test
         @DisplayName("deleteFiles separates IDs and hashes and evicts decrypt cache")
         void deleteFilesMixedIdentifiersAndCacheEviction() {
+            try (MockedStatic<IdUtils> idUtils = mockStatic(IdUtils.class)) {
+                idUtils.when(() -> IdUtils.fromExternalId(anyString())).thenReturn(null);
+                deleteFilesMixedIdentifiersAndCacheEvictionBody();
+            }
+        }
+
+        /**
+         * 保留原断言体，静态 mock 关闭后执行同样的删改流程。
+         */
+        private void deleteFilesMixedIdentifiersAndCacheEvictionBody() {
             fileCommandService.deleteFiles(1L, List.of(), repo);
             fileCommandService.deleteFiles(1L, Arrays.asList(null, "  ", ""), repo);
             verify(repo, never()).remove(any());
@@ -467,6 +477,29 @@ class FileCollaboratorsCoverageTest {
 
             verify(repo).remove(any());
             verify(cache).evict("7:h1");
+        }
+
+        @Test
+        @DisplayName("deleteFiles resolves encrypted external IDs and rejects unmatched identifiers")
+        void deleteFilesExternalIdAndUnmatchedIdentifier() {
+            File matched = new File().setFileHash("hash-ext");
+            when(repo.list(any())).thenReturn(List.of(matched));
+
+            try (MockedStatic<IdUtils> idUtils = mockStatic(IdUtils.class)) {
+                idUtils.when(() -> IdUtils.fromExternalId("E-external-1")).thenReturn(4242L);
+                fileCommandService.deleteFiles(9L, List.of("E-external-1"), repo);
+            }
+
+            verify(repo, times(1)).remove(any());
+
+            when(repo.list(any())).thenReturn(List.of());
+            try (MockedStatic<IdUtils> idUtils = mockStatic(IdUtils.class)) {
+                idUtils.when(() -> IdUtils.fromExternalId(anyString())).thenReturn(null);
+                assertThatThrownBy(() -> fileCommandService.deleteFiles(9L, List.of("E-unknown"), repo))
+                        .isInstanceOf(GeneralException.class)
+                        .extracting(e -> ((GeneralException) e).getResultEnum())
+                        .isEqualTo(ResultEnum.FILE_NOT_EXIST);
+            }
         }
 
         @Test

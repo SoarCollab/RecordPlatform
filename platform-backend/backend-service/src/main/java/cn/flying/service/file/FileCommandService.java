@@ -5,6 +5,7 @@ import cn.flying.common.constant.FileUploadStatus;
 import cn.flying.common.constant.ResultEnum;
 import cn.flying.common.exception.GeneralException;
 import cn.flying.common.util.CommonUtils;
+import cn.flying.common.util.IdUtils;
 import cn.flying.common.util.JsonConverter;
 import cn.flying.common.util.SecurityUtils;
 import cn.flying.dao.dto.File;
@@ -440,6 +441,14 @@ public class FileCommandService {
                 continue;
             }
 
+            // 对外暴露的文件 ID 是 AES/Base62 加密串（FileVO.id），必须先解密还原内部 ID；
+            // 否则非纯数字标识会被当作 file_hash，删除静默匹配 0 行。
+            Long externalId = IdUtils.fromExternalId(normalized);
+            if (externalId != null) {
+                fileIds.add(externalId);
+                continue;
+            }
+
             boolean allDigits = normalized.chars().allMatch(Character::isDigit);
             if (allDigits) {
                 try {
@@ -473,6 +482,10 @@ public class FileCommandService {
                 })
                 .select(File::getFileHash);
         List<File> filesToDelete = repo.list(queryWrapper);
+        if (filesToDelete.isEmpty()) {
+            // 0 行不能当作删除成功，否则客户端会把“无匹配”误判为已完成。
+            throw new GeneralException(ResultEnum.FILE_NOT_EXIST, "未找到可删除的文件");
+        }
 
         LambdaUpdateWrapper<File> wrapper = new LambdaUpdateWrapper<File>()
                 .eq(File::getUid, userId)
