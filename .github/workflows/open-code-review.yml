@@ -47,7 +47,7 @@ jobs:
 
       - name: Run OpenCodeReview
         if: steps.check_token.outputs.has_token == 'true'
-        uses: alibaba/open-code-review@d924178d2637413fbf924d138922a59a778c2c5a # v1.14.12
+        uses: alibaba/open-code-review@814bc27283301154d6cc056709fe1df8de157870 # v1.14.15
         with:
           ocr_version: '1.14.12'
           llm_url: 'https://ollama.com/v1/chat/completions'
