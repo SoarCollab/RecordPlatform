@@ -18,7 +18,7 @@
             so the agent path in argLine always matches the version Maven resolves transitively.
         -->
         <fisco.bcos.version>3.8.0</fisco.bcos.version>
-        <web3j.version>6.1.0</web3j.version>
+        <web3j.version>6.2.0</web3j.version>
         <okhttp.version>5.5.1</okhttp.version>
         <okio.version>3.18.2</okio.version>
         <jakarta.servlet-api.version>6.1.0</jakarta.servlet-api.version>
